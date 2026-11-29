@@ -12,11 +12,39 @@ function cleanPosterUrl(rawUrl) {
   return url;
 }
 
+function normalizeText(str) {
+  return String(str || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function dedupePosts(items) {
+  const out = [];
+  const seenUrls = new Set();
+  const seenKeys = new Set();
+
+  for (const item of items || []) {
+    if (!item || !item.link || !item.title) continue;
+    const normUrl = item.link.replace(/\/+$/, "");
+    const normTitle = normalizeText(item.title);
+    if (!normTitle || seenUrls.has(normUrl) || seenKeys.has(normTitle)) continue;
+
+    seenUrls.add(normUrl);
+    seenKeys.add(normTitle);
+    out.push({
+      title: item.title.trim(),
+      link: item.link.trim(),
+      image: item.image || "",
+    });
+  }
+  return out;
+}
+
 function parsePosts(html) {
-  const posts = [];
-  const seenLinks = new Set();
-  const seenTitles = new Set();
-  const blocks = html.split('<div class="A10">').slice(1);
+  const raw = [];
+  const blocks = String(html || "").split('<div class="A10">').slice(1);
 
   for (const block of blocks) {
     const linkMatch = block.match(/href="(\/movie\/[^"]+)"/);
@@ -24,59 +52,52 @@ function parsePosts(html) {
     const imgMatch = block.match(/<img[^>]+src="([^"]+)"/);
 
     if (linkMatch && titleMatch) {
-      const cleanTitle = titleMatch[1].replace(/<[^>]+>/g, "").trim();
-      const fullLink = BASE_URL + linkMatch[1];
-      const titleKey = cleanTitle.toLowerCase();
-
-      if (seenLinks.has(fullLink) || seenTitles.has(titleKey)) continue;
-      seenLinks.add(fullLink);
-      seenTitles.add(titleKey);
-
+      const cleanTitle = titleMatch[1].replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
       const image = imgMatch ? cleanPosterUrl(imgMatch[1]) : "";
-
-      posts.push({
+      raw.push({
         title: cleanTitle,
-        link: fullLink,
+        link: BASE_URL + linkMatch[1],
         image,
       });
     }
   }
 
-  if (posts.length === 0) {
-    const linkMatches = [...html.matchAll(/href="(\/movie\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/gi)];
-    for (const m of linkMatches) {
-      const href = m[1];
-      const fullLink = BASE_URL + href;
-      const text = m[2].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-      const titleKey = text.toLowerCase();
+  return dedupePosts(raw);
+}
 
-      if (text && text.length > 2 && !seenLinks.has(fullLink) && !seenTitles.has(titleKey)) {
-        seenLinks.add(fullLink);
-        seenTitles.add(titleKey);
-        posts.push({
-          title: text,
-          link: fullLink,
-          image: "",
-        });
+function scoreAndFilter(posts, query) {
+  const normQuery = normalizeText(query);
+  const words = normQuery.split(" ").filter((w) => w.length > 1);
+  if (!normQuery) return [];
+
+  const scored = [];
+  for (const post of dedupePosts(posts)) {
+    const normTitle = normalizeText(post.title);
+    let score = 0;
+
+    if (normTitle.includes(normQuery)) {
+      score += 100;
+    }
+
+    let matchedWords = 0;
+    for (const w of words) {
+      if (normTitle.includes(w)) {
+        matchedWords += 1;
+        score += 20;
       }
+    }
+
+    if (words.length > 0 && matchedWords === 0 && !normTitle.includes(normQuery)) {
+      continue;
+    }
+
+    if (score > 0) {
+      scored.push({ post, score });
     }
   }
 
-  return posts;
-}
-
-function filterByQuery(posts, query) {
-  const words = String(query || "")
-    .toLowerCase()
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean);
-  if (!words.length) return posts;
-
-  return posts.filter((p) => {
-    const hay = (p.title || "").toLowerCase();
-    return words.every((w) => hay.includes(w));
-  });
+  scored.sort((a, b) => b.score - a.score);
+  return scored.map((s) => s.post);
 }
 
 async function runSearch(params) {
@@ -86,41 +107,34 @@ async function runSearch(params) {
 
   try {
     const p = page || 1;
-    const urls = [
-      `${BASE_URL}/search.html?search=${encodeURIComponent(q)}&page=${p}`,
-      `${BASE_URL}/search.html?q=${encodeURIComponent(q)}&page=${p}`,
-    ];
+    const searchUrl = `${BASE_URL}/search.html?search=${encodeURIComponent(q)}&page=${p}`;
+    const res = await fetch(searchUrl, { signal });
+    const html = await res.text();
+    const directParsed = parsePosts(html);
 
-    for (const url of urls) {
-      const res = await fetch(url, { signal });
-      const html = await res.text();
-      const parsed = parsePosts(html);
-      if (parsed.length > 0) return filterByQuery(parsed, q);
+    if (directParsed.length > 0) {
+      const filtered = scoreAndFilter(directParsed, q);
+      return filtered.length > 0 ? filtered : directParsed;
     }
 
-    const sources = [
+    // Fallback: Home aur categories se scan karke relevant results nikaalein
+    const pages = [
       `${BASE_URL}/`,
+      `${BASE_URL}/?page=2`,
       `${BASE_URL}/movie-category/1/Bollywood-Hindi-Movies.html`,
       `${BASE_URL}/movie-category/21/South-Hindi-Dubbed-Movie.html`,
       `${BASE_URL}/movie-category/4/Hollywood-Hindi-Movies.html`,
       `${BASE_URL}/movie-category/42/Web-Series.html`,
     ];
 
-    const collected = [];
-    const seenLinks = new Set();
-
-    for (const srcUrl of sources) {
-      const res = await fetch(srcUrl, { signal });
-      const html = await res.text();
-      for (const item of parsePosts(html)) {
-        if (!seenLinks.has(item.link)) {
-          seenLinks.add(item.link);
-          collected.push(item);
-        }
-      }
+    const pool = [];
+    for (const url of pages) {
+      const r = await fetch(url, { signal });
+      const h = await r.text();
+      pool.push(...parsePosts(h));
     }
 
-    return filterByQuery(collected, q);
+    return scoreAndFilter(pool, q);
   } catch (e) {
     return [];
   }
