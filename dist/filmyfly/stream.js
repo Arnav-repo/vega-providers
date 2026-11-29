@@ -1,6 +1,5 @@
 const UA = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
 
-// Pure JS AES-128-CBC Decryption for vDDoS challenge
 const SBOX = [
   99,124,119,123,242,107,111,197,48,1,103,43,254,215,171,118,202,130,201,125,250,89,71,240,173,212,162,175,156,164,114,192,
   183,253,147,38,54,63,247,204,52,165,229,241,113,216,49,21,4,199,35,195,24,150,5,154,7,18,128,226,235,39,178,117,
@@ -49,13 +48,10 @@ function decryptAES128CBC(cipherHex, keyHex, ivHex) {
     const s = block.slice();
     for (let i = 0; i < 16; i++) s[i] ^= w[160 + i];
     for (let round = 9; round >= 0; round--) {
-      // InvShiftRows
       [s[1], s[5], s[9], s[13]] = [s[13], s[1], s[5], s[9]];
       [s[2], s[6], s[10], s[14]] = [s[10], s[14], s[2], s[6]];
       [s[3], s[7], s[11], s[15]] = [s[7], s[11], s[15], s[3]];
-      // InvSubBytes
       for (let i = 0; i < 16; i++) s[i] = INV_SBOX[s[i]];
-      // AddRoundKey
       for (let i = 0; i < 16; i++) s[i] ^= w[round * 16 + i];
       if (round > 0) {
         for (let c = 0; c < 4; c++) {
@@ -85,58 +81,76 @@ async function fetchWithVddos(url, referer, signal) {
   const bMatch = html.match(/b=toNumbers\("([0-9a-f]+)"\)/i);
   const cMatch = html.match(/c=toNumbers\("([0-9a-f]+)"\)/i);
   const cookieNameMatch = html.match(/document\.cookie="([^=]+)=/);
+  const redirMatch = html.match(/location\.href="([^"]+)"/);
 
   if (aMatch && bMatch && cMatch && cookieNameMatch) {
     const cookieVal = decryptAES128CBC(cMatch[1], aMatch[1], bMatch[1]);
     headers.Cookie = `${cookieNameMatch[1]}=${cookieVal}`;
-    res = await fetch(url, { headers, signal });
+    const nextUrl = redirMatch ? redirMatch[1] : url;
+    res = await fetch(nextUrl, { headers, signal });
     html = await res.text();
   }
-  return html;
+  return { html, finalUrl: res.url || url };
 }
 
 exports.getStream = async function ({ link, signal }) {
   try {
     const [dlPageUrl, movieUrl] = link.split("|");
-    const linkmakeHtml = await fetchWithVddos(dlPageUrl, movieUrl || "https://filmyfly.haus/", signal);
+    const { html: linkmakeHtml, finalUrl: lmFinalUrl } = await fetchWithVddos(
+      dlPageUrl,
+      movieUrl || "https://filmyfly.haus/",
+      signal
+    );
 
-    // linkmake ke andar se saare filesdl ya external links nikalein
     const hrefMatches = [...linkmakeHtml.matchAll(/<a[^>]+href="(https?:\/\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/gi)];
     const candidateLinks = [];
 
     for (const m of hrefMatches) {
       const href = m[1];
       const text = m[2].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-      if (href.includes("filesdl") || href.includes("drive") || text.match(/480p|720p|1080p|2160p|4k|mb|gb/i)) {
-        candidateLinks.push({ href, label: text || "Server" });
+      if (
+        href.includes("filesdl") ||
+        href.includes("drive") ||
+        href.includes("linkmake") ||
+        text.match(/480p|720p|1080p|2160p|4k|mb|gb|download/i)
+      ) {
+        if (!href.includes("login.html") && !href.includes("policy.html") && !href.includes("dmca.html") && !href.includes("contact.html")) {
+          candidateLinks.push({ href, label: text || "Mirror" });
+        }
       }
     }
 
     const streams = [];
-    for (const item of candidateLinks.slice(0, 5)) {
+    for (const item of candidateLinks.slice(0, 6)) {
       let targetUrl = item.href;
       if (targetUrl.includes("filesdl") && !targetUrl.includes("?d=1")) {
         targetUrl += (targetUrl.includes("?") ? "&" : "?") + "d=1";
       }
 
-      const pageHtml = await fetchWithVddos(targetUrl, dlPageUrl, signal);
-      const directMatch = pageHtml.match(/https?:\/\/[^"'\s<>]+\.(?:mp4|mkv|m3u8)[^"'\s<>]*/i)
-        || pageHtml.match(/<a[^>]+href="(https?:\/\/[^"]+)"[^>]*>[^<]*(?:Download|Direct|Fast|Server)[^<]*<\/a>/i);
+      const { html: pageHtml, finalUrl } = await fetchWithVddos(targetUrl, lmFinalUrl, signal);
+      const directMatch =
+        pageHtml.match(/https?:\/\/[^"'\s<>]+\.(?:mp4|mkv|m3u8)[^"'\s<>]*/i) ||
+        pageHtml.match(/window\.location(?:\.href)?\s*=\s*["'](https?:\/\/[^"']+)["']/i);
+
+      const qMatch = item.label.match(/(2160p|4k|1080p|720p|480p|360p)/i);
+      const quality = qMatch ? qMatch[1] : "HD";
 
       if (directMatch) {
-        const finalUrl = directMatch[1] || directMatch[0];
-        const qMatch = item.label.match(/(2160p|4k|1080p|720p|480p|360p)/i);
-        const quality = qMatch ? qMatch[1] : "HD";
-
+        const mediaUrl = directMatch[1] || directMatch[0];
         streams.push({
-          server: `FilmyFly - ${item.label.slice(0, 35)}`,
-          link: finalUrl,
-          type: finalUrl.includes(".m3u8") ? "m3u8" : "mp4",
+          server: `FilmyFly ${quality} - ${item.label.slice(0, 28)}`,
+          link: mediaUrl,
+          type: mediaUrl.includes(".m3u8") ? "m3u8" : "mp4",
           quality,
-          headers: {
-            Referer: targetUrl,
-            "User-Agent": UA,
-          },
+          headers: { Referer: finalUrl, "User-Agent": UA },
+        });
+      } else if (finalUrl.includes("filesdl") || item.href.includes("filesdl")) {
+        streams.push({
+          server: `FilmyFly ${quality} (${item.label.slice(0, 25)})`,
+          link: finalUrl,
+          type: "mp4",
+          quality,
+          headers: { Referer: lmFinalUrl, "User-Agent": UA },
         });
       }
     }
