@@ -1,3 +1,148 @@
-// @vega-provider filmyfly
-// @vega-version 1.10
-"use strict";var __defProp=Object.defineProperty,__defProps=Object.defineProperties,__getOwnPropDesc=Object.getOwnPropertyDescriptor,__getOwnPropDescs=Object.getOwnPropertyDescriptors,__getOwnPropNames=Object.getOwnPropertyNames,__getOwnPropSymbols=Object.getOwnPropertySymbols,__hasOwnProp=Object.prototype.hasOwnProperty,__propIsEnum=Object.prototype.propertyIsEnumerable,__defNormalProp=(obj,key,value)=>key in obj?__defProp(obj,key,{enumerable:!0,configurable:!0,writable:!0,value:value}):obj[key]=value,__spreadValues=(a,b)=>{for(var prop in b||(b={}))__hasOwnProp.call(b,prop)&&__defNormalProp(a,prop,b[prop]);if(__getOwnPropSymbols)for(var prop of __getOwnPropSymbols(b))__propIsEnum.call(b,prop)&&__defNormalProp(a,prop,b[prop]);return a},__spreadProps=(a,b)=>__defProps(a,__getOwnPropDescs(b)),__name=(target,value)=>__defProp(target,"name",{value:value,configurable:!0}),__export=(target,all)=>{for(var name in all)__defProp(target,name,{get:all[name],enumerable:!0})},__copyProps=(to,from,except,desc)=>{if(from&&"object"==typeof from||"function"==typeof from)for(let key of __getOwnPropNames(from))__hasOwnProp.call(to,key)||key===except||__defProp(to,key,{get:()=>from[key],enumerable:!(desc=__getOwnPropDesc(from,key))||desc.enumerable});return to},__toCommonJS=mod=>__copyProps(__defProp({},"__esModule",{value:!0}),mod),__async=(__this,__arguments,generator)=>new Promise((resolve,reject)=>{var fulfilled=value=>{try{step(generator.next(value))}catch(e){reject(e)}},rejected=value=>{try{step(generator.throw(value))}catch(e){reject(e)}},step=x=>x.done?resolve(x.value):Promise.resolve(x.value).then(fulfilled,rejected);step((generator=generator.apply(__this,__arguments)).next())}),stream_exports={};function gdflixExtractor(link,signal,axios,cheerio,headers,providerContext){return __async(this,null,function*(){var _a,_b,_c,_d,_e,_f,_g;try{let wafCookies;try{yield axios.get(link,{headers:headers,signal:signal})}catch(error){if(403!==(null==(_a=error.response)?void 0:_a.status)||!(null==providerContext?void 0:providerContext.openWebView))throw error;{console.log("gdflix: WAF detected (403), using solver...");const baseUrl=link.split("/").slice(0,3).join("/");wafCookies=(yield providerContext.openWebView(link,{title:"Solve the captcha below and click done",description:"Required to bypass GDFlix anti-bot protection.",headers:__spreadProps(__spreadValues({},headers),{Referer:baseUrl}),force:!0,waitForCookie:"cf_clearance"})).cookies}}wafCookies&&(headers.Cookie=wafCookies);const streamLinks2=[],res=yield axios(`${link}`,{headers:headers,signal:signal});console.log("gdflixExtractor",link);const data=res.data;let $drive=cheerio.load(data);if(null==(_b=$drive("body").attr("onload"))?void 0:_b.includes("location.replace")){const newLink=null==(_e=null==(_d=null==(_c=$drive("body").attr("onload"))?void 0:_c.split("location.replace('"))?void 0:_d[1].split("'"))?void 0:_e[0];if(console.log("newLink",newLink),newLink){const newRes=yield axios.get(newLink,{headers:headers,signal:signal});$drive=cheerio.load(newRes.data)}}try{const baseUrl=link.split("/").slice(0,3).join("/"),resumeDrive=$drive(".btn-secondary").attr("href")||"";if(console.log("resumeDrive",resumeDrive),resumeDrive.includes("indexbot")){const resumeBotRes=yield axios.get(resumeDrive,{headers:headers}),resumeBotToken=resumeBotRes.data.match(/formData\.append\('token', '([a-f0-9]+)'\)/)[1],resumeBotBody=new FormData;resumeBotBody.append("token",resumeBotToken);const resumeBotPath=resumeBotRes.data.match(/fetch\('\/download\?id=([a-zA-Z0-9\/+]+)'/)[1],resumeBotBaseUrl=resumeDrive.split("/download")[0],resumeBotDownload=yield fetch(resumeBotBaseUrl+"/download?id="+resumeBotPath,{method:"POST",body:resumeBotBody,headers:{Referer:resumeDrive,Cookie:"PHPSESSID=7e9658ce7c805dab5bbcea9046f7f308"}}),resumeBotDownloadData=yield resumeBotDownload.json();console.log("resumeBotDownloadData",resumeBotDownloadData.url),streamLinks2.push({server:"ResumeBot",link:resumeBotDownloadData.url,type:"mkv"})}else{const url=baseUrl+resumeDrive,resumeDriveHtml=(yield axios.get(url,{headers:headers})).data,resumeLink=cheerio.load(resumeDriveHtml)(".btn-success").attr("href");resumeLink&&streamLinks2.push({server:"ResumeCloud",link:resumeLink,type:"mkv"})}}catch(err){console.log("Resume link not found")}try{const seed=$drive(".btn-danger").attr("href")||"";if(seed&&seed.startsWith("http")){if(seed.includes("url=")){const directPart=decodeURIComponent(seed.split("url=")[1]);directPart&&directPart.startsWith("http")&&streamLinks2.push({server:"Instant Download",link:directPart,type:"mkv"})}try{const vRes=yield axios.get(seed,{headers:__spreadProps(__spreadValues({},headers),{Referer:link}),maxRedirects:0,validateStatus:__name(s=>s>=200&&s<400,"validateStatus"),signal:signal}),loc=null==(_f=vRes.headers)?void 0:_f.location;if(loc){let directGoogleUrl=null;loc.includes("url=")?directGoogleUrl=decodeURIComponent(loc.split("url=")[1]):(loc.includes("googleusercontent.com")||loc.startsWith("http"))&&(directGoogleUrl=loc),directGoogleUrl&&directGoogleUrl.startsWith("http")&&streamLinks2.push({server:"Instant Download",link:directGoogleUrl,type:"mkv"})}else if("string"==typeof vRes.data){const upMatch=vRes.data.match(/window\.location\.href\s*=\s*["']([^"']+)["']/);if(upMatch){const upPath=upMatch[1],vOrigin=new URL(seed).origin,upUrl=upPath.startsWith("http")?upPath:vOrigin+upPath,upRes=yield axios.get(upUrl,{headers:__spreadProps(__spreadValues({},headers),{Referer:seed}),signal:signal}),loc2=null==(_g=upRes.headers)?void 0:_g.location;if(loc2&&loc2.startsWith("http"))streamLinks2.push({server:"Instant Download",link:loc2,type:"mkv"});else if("string"==typeof upRes.data){const dlBtn=cheerio.load(upRes.data)("#downloadBtn, a.btn-danger, a.btn-success").attr("href");dlBtn&&dlBtn.startsWith("http")&&streamLinks2.push({server:"Instant Download",link:dlBtn,type:"mkv"})}}}}catch(e){}}}catch(e){}return streamLinks2}catch(error){return streamLinks}})}function getErrorMessage(error){if(error instanceof Error)return error.message;if("string"==typeof error)return error;try{return JSON.stringify(error)}catch(e){return String(error)}}function throwProviderError(provider,operation,error){var _a,_b;const response=null==error?void 0:error.response,status=null==response?void 0:response.status,statusText=null==response?void 0:response.statusText,url=(null==(_a=null==response?void 0:response.config)?void 0:_a.url)||(null==(_b=null==error?void 0:error.config)?void 0:_b.url),details=[status?`HTTP ${status}${statusText?` ${statusText}`:""}`:"",url?`URL ${url}`:"",getErrorMessage(error)].filter(Boolean);throw new Error(`${provider} ${operation} failed: ${details.join(" | ")}`)}__export(stream_exports,{getStream:()=>getStream}),__name(gdflixExtractor,"gdflixExtractor"),__name(getErrorMessage,"getErrorMessage"),__name(throwProviderError,"throwProviderError");var getStream=__name(function(_0){return __async(this,arguments,function*({link:link,signal:signal,providerContext:providerContext}){const{axios:axios,cheerio:cheerio,commonHeaders:headers}=providerContext;try{const data=(yield axios.get(link,{signal:signal})).data,$=cheerio.load(data),streams=[],promises=$(".button2,.button1,.button3,.button4,.button").toArray().map(element=>__async(null,null,function*(){const title=$(element).text();let link2=$(element).attr("href");if(title.includes("GDFLIX")&&link2){const gdLinks=yield gdflixExtractor(link2,signal,axios,cheerio,headers,providerContext);streams.push(...gdLinks)}const alreadyAdded=streams.find(s=>s.link===link2);!title||!link2||title.includes("Watch")||title.includes("Login")||title.includes("GoFile")||alreadyAdded||streams.push({server:title,link:link2,type:"mkv"})}));return yield Promise.all(promises),streams}catch(err){throwProviderError("FilmyFly","stream",err)}})},"getStream");exports.getStream=getStream;
+const UA = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
+
+// Pure JS AES-128-CBC Decryption for vDDoS challenge
+const SBOX = [
+  99,124,119,123,242,107,111,197,48,1,103,43,254,215,171,118,202,130,201,125,250,89,71,240,173,212,162,175,156,164,114,192,
+  183,253,147,38,54,63,247,204,52,165,229,241,113,216,49,21,4,199,35,195,24,150,5,154,7,18,128,226,235,39,178,117,
+  9,131,44,26,27,110,90,160,82,59,214,179,41,227,47,132,83,209,0,237,32,252,177,91,106,203,190,57,74,76,88,207,
+  208,239,170,251,67,77,51,133,69,249,2,127,80,60,159,168,81,163,64,143,146,157,56,245,188,182,218,33,16,255,243,210,
+  205,12,19,236,95,151,68,23,196,167,126,61,100,93,25,115,96,129,79,220,34,42,144,136,70,238,184,20,222,94,11,219,
+  224,50,58,10,73,6,36,92,194,211,172,98,145,149,228,121,231,200,55,109,141,213,78,169,108,86,244,234,101,122,174,8,
+  186,120,37,46,28,166,180,198,232,221,116,31,75,189,139,138,112,62,181,102,72,3,246,14,97,53,87,185,134,193,29,158,
+  225,248,152,17,105,217,142,148,155,30,135,233,206,85,40,223,140,161,137,13,191,230,66,104,65,153,45,15,176,84,187,22
+];
+const INV_SBOX = new Array(256);
+for (let i = 0; i < 256; i++) INV_SBOX[SBOX[i]] = i;
+const RCON = [0,1,2,4,8,16,32,64,128,27,54];
+
+function xtime(a) { return ((a << 1) ^ ((a & 0x80) ? 0x1b : 0)) & 0xff; }
+function mul(a, b) {
+  let r = 0;
+  for (let i = 0; i < 8; i++) {
+    if (b & 1) r ^= a;
+    a = xtime(a);
+    b >>= 1;
+  }
+  return r;
+}
+
+function decryptAES128CBC(cipherHex, keyHex, ivHex) {
+  const toBytes = (h) => h.match(/../g).map((x) => parseInt(x, 16));
+  const key = toBytes(keyHex);
+  const iv = toBytes(ivHex);
+  const ct = toBytes(cipherHex);
+
+  const w = new Array(176);
+  for (let i = 0; i < 16; i++) w[i] = key[i];
+  for (let i = 16; i < 176; i += 4) {
+    let t = [w[i - 4], w[i - 3], w[i - 2], w[i - 1]];
+    if (i % 16 === 0) {
+      t = [SBOX[t[1]] ^ RCON[i / 16], SBOX[t[2]], SBOX[t[3]], SBOX[t[0]]];
+    }
+    for (let j = 0; j < 4; j++) w[i + j] = w[i - 16 + j] ^ t[j];
+  }
+
+  let prev = iv;
+  const out = [];
+  for (let b = 0; b < ct.length; b += 16) {
+    const block = ct.slice(b, b + 16);
+    const s = block.slice();
+    for (let i = 0; i < 16; i++) s[i] ^= w[160 + i];
+    for (let round = 9; round >= 0; round--) {
+      // InvShiftRows
+      [s[1], s[5], s[9], s[13]] = [s[13], s[1], s[5], s[9]];
+      [s[2], s[6], s[10], s[14]] = [s[10], s[14], s[2], s[6]];
+      [s[3], s[7], s[11], s[15]] = [s[7], s[11], s[15], s[3]];
+      // InvSubBytes
+      for (let i = 0; i < 16; i++) s[i] = INV_SBOX[s[i]];
+      // AddRoundKey
+      for (let i = 0; i < 16; i++) s[i] ^= w[round * 16 + i];
+      if (round > 0) {
+        for (let c = 0; c < 4; c++) {
+          const i = c * 4;
+          const [s0, s1, s2, s3] = [s[i], s[i + 1], s[i + 2], s[i + 3]];
+          s[i] = mul(s0, 14) ^ mul(s1, 11) ^ mul(s2, 13) ^ mul(s3, 9);
+          s[i + 1] = mul(s0, 9) ^ mul(s1, 14) ^ mul(s2, 11) ^ mul(s3, 13);
+          s[i + 2] = mul(s0, 13) ^ mul(s1, 9) ^ mul(s2, 14) ^ mul(s3, 11);
+          s[i + 3] = mul(s0, 11) ^ mul(s1, 13) ^ mul(s2, 9) ^ mul(s3, 14);
+        }
+      }
+    }
+    for (let i = 0; i < 16; i++) out.push(s[i] ^ prev[i]);
+    prev = block;
+  }
+  return out.map((x) => (x < 16 ? "0" : "") + x.toString(16)).join("");
+}
+
+async function fetchWithVddos(url, referer, signal) {
+  const headers = { "User-Agent": UA };
+  if (referer) headers.Referer = referer;
+
+  let res = await fetch(url, { headers, signal });
+  let html = await res.text();
+
+  const aMatch = html.match(/a=toNumbers\("([0-9a-f]+)"\)/i);
+  const bMatch = html.match(/b=toNumbers\("([0-9a-f]+)"\)/i);
+  const cMatch = html.match(/c=toNumbers\("([0-9a-f]+)"\)/i);
+  const cookieNameMatch = html.match(/document\.cookie="([^=]+)=/);
+
+  if (aMatch && bMatch && cMatch && cookieNameMatch) {
+    const cookieVal = decryptAES128CBC(cMatch[1], aMatch[1], bMatch[1]);
+    headers.Cookie = `${cookieNameMatch[1]}=${cookieVal}`;
+    res = await fetch(url, { headers, signal });
+    html = await res.text();
+  }
+  return html;
+}
+
+exports.getStream = async function ({ link, signal }) {
+  try {
+    const [dlPageUrl, movieUrl] = link.split("|");
+    const linkmakeHtml = await fetchWithVddos(dlPageUrl, movieUrl || "https://filmyfly.haus/", signal);
+
+    // linkmake ke andar se saare filesdl ya external links nikalein
+    const hrefMatches = [...linkmakeHtml.matchAll(/<a[^>]+href="(https?:\/\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/gi)];
+    const candidateLinks = [];
+
+    for (const m of hrefMatches) {
+      const href = m[1];
+      const text = m[2].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+      if (href.includes("filesdl") || href.includes("drive") || text.match(/480p|720p|1080p|2160p|4k|mb|gb/i)) {
+        candidateLinks.push({ href, label: text || "Server" });
+      }
+    }
+
+    const streams = [];
+    for (const item of candidateLinks.slice(0, 5)) {
+      let targetUrl = item.href;
+      if (targetUrl.includes("filesdl") && !targetUrl.includes("?d=1")) {
+        targetUrl += (targetUrl.includes("?") ? "&" : "?") + "d=1";
+      }
+
+      const pageHtml = await fetchWithVddos(targetUrl, dlPageUrl, signal);
+      const directMatch = pageHtml.match(/https?:\/\/[^"'\s<>]+\.(?:mp4|mkv|m3u8)[^"'\s<>]*/i)
+        || pageHtml.match(/<a[^>]+href="(https?:\/\/[^"]+)"[^>]*>[^<]*(?:Download|Direct|Fast|Server)[^<]*<\/a>/i);
+
+      if (directMatch) {
+        const finalUrl = directMatch[1] || directMatch[0];
+        const qMatch = item.label.match(/(2160p|4k|1080p|720p|480p|360p)/i);
+        const quality = qMatch ? qMatch[1] : "HD";
+
+        streams.push({
+          server: `FilmyFly - ${item.label.slice(0, 35)}`,
+          link: finalUrl,
+          type: finalUrl.includes(".m3u8") ? "m3u8" : "mp4",
+          quality,
+          headers: {
+            Referer: targetUrl,
+            "User-Agent": UA,
+          },
+        });
+      }
+    }
+
+    return streams;
+  } catch (e) {
+    return [];
+  }
+};
