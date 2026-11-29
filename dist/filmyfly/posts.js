@@ -20,21 +20,35 @@ function normalizeText(str) {
     .trim();
 }
 
-function dedupePosts(items) {
+// Movie ke naam se print/quality/language tags hata kar unique key banata hai
+function getBaseMovieKey(title) {
+  let clean = normalizeText(title)
+    .replace(/\b(19|20)\d{2}\b/g, " ")
+    .replace(
+      /\b(bollywood|hollywood|south|hindi|tamil|telugu|malayalam|kannada|punjabi|bhojpuri|dubbed|movie|movies|film|web|series|hd|esub|predvd|pre|dvd|dvdscr|cam|hqcam|webrip|bluray|brrip|480p|720p|1080p|2160p|4k|uncut)\b/g,
+      " "
+    )
+    .replace(/\s+/g, " ")
+    .trim();
+  return clean || normalizeText(title);
+}
+
+function dedupePosts(items, collapseVariants = false) {
   const out = [];
   const seenUrls = new Set();
   const seenKeys = new Set();
 
   for (const item of items || []) {
     if (!item || !item.link || !item.title) continue;
-    const normUrl = item.link.replace(/\/+$/, "");
-    const normTitle = normalizeText(item.title);
-    if (!normTitle || seenUrls.has(normUrl) || seenKeys.has(normTitle)) continue;
+    const normUrl = item.link.replace(/\/+$/, "").toLowerCase();
+    const key = collapseVariants ? getBaseMovieKey(item.title) : normalizeText(item.title);
+
+    if (!key || seenUrls.has(normUrl) || seenKeys.has(key)) continue;
 
     seenUrls.add(normUrl);
-    seenKeys.add(normTitle);
+    seenKeys.add(key);
     out.push({
-      title: item.title.trim(),
+      title: item.title.replace(/\s+/g, " ").trim(),
       link: item.link.trim(),
       image: item.image || "",
     });
@@ -42,7 +56,7 @@ function dedupePosts(items) {
   return out;
 }
 
-function parsePosts(html) {
+function parsePosts(html, collapseVariants = false) {
   const raw = [];
   const blocks = String(html || "").split('<div class="A10">').slice(1);
 
@@ -62,16 +76,16 @@ function parsePosts(html) {
     }
   }
 
-  return dedupePosts(raw);
+  return dedupePosts(raw, collapseVariants);
 }
 
-function scoreAndFilter(posts, query) {
+function filterByQuery(posts, query) {
   const normQuery = normalizeText(query);
   const words = normQuery.split(" ").filter((w) => w.length > 1);
   if (!normQuery) return [];
 
   const scored = [];
-  for (const post of dedupePosts(posts)) {
+  for (const post of dedupePosts(posts, true)) {
     const normTitle = normalizeText(post.title);
     let score = 0;
 
@@ -110,14 +124,13 @@ async function runSearch(params) {
     const searchUrl = `${BASE_URL}/search.html?search=${encodeURIComponent(q)}&page=${p}`;
     const res = await fetch(searchUrl, { signal });
     const html = await res.text();
-    const directParsed = parsePosts(html);
+    const directParsed = parsePosts(html, true);
 
     if (directParsed.length > 0) {
-      const filtered = scoreAndFilter(directParsed, q);
+      const filtered = filterByQuery(directParsed, q);
       return filtered.length > 0 ? filtered : directParsed;
     }
 
-    // Fallback: Home aur categories se scan karke relevant results nikaalein
     const pages = [
       `${BASE_URL}/`,
       `${BASE_URL}/?page=2`,
@@ -131,10 +144,10 @@ async function runSearch(params) {
     for (const url of pages) {
       const r = await fetch(url, { signal });
       const h = await r.text();
-      pool.push(...parsePosts(h));
+      pool.push(...parsePosts(h, true));
     }
 
-    return scoreAndFilter(pool, q);
+    return filterByQuery(pool, q);
   } catch (e) {
     return [];
   }
@@ -153,7 +166,7 @@ exports.getPosts = async function (params) {
     }
     const res = await fetch(url, { signal });
     const html = await res.text();
-    return parsePosts(html);
+    return parsePosts(html, false);
   } catch (e) {
     return [];
   }
