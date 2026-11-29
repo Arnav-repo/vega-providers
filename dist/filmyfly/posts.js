@@ -1,5 +1,17 @@
 const BASE_URL = "https://filmyfly.haus";
 
+function cleanPosterUrl(rawUrl) {
+  if (!rawUrl) return "";
+  let url = rawUrl.trim();
+  if (url.startsWith("/")) url = BASE_URL + url;
+
+  const proxyMatch = url.match(/webp\.iwebp\.store\/[^/]+\/[^/]+-(img\.iwebp\.store\/.+)/i);
+  if (proxyMatch) {
+    url = "https://" + proxyMatch[1].split("?")[0];
+  }
+  return url;
+}
+
 function parsePosts(html) {
   const posts = [];
   const blocks = html.split('<div class="A10">').slice(1);
@@ -10,8 +22,7 @@ function parsePosts(html) {
     const imgMatch = block.match(/<img[^>]+src="([^"]+)"/);
 
     if (linkMatch && titleMatch) {
-      let image = imgMatch ? imgMatch[1] : "";
-      if (image.startsWith("/")) image = BASE_URL + image;
+      const image = imgMatch ? cleanPosterUrl(imgMatch[1]) : "";
 
       posts.push({
         title: titleMatch[1].trim(),
