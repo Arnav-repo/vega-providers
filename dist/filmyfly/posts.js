@@ -14,6 +14,8 @@ function cleanPosterUrl(rawUrl) {
 
 function parsePosts(html) {
   const posts = [];
+  const seenLinks = new Set();
+  const seenTitles = new Set();
   const blocks = html.split('<div class="A10">').slice(1);
 
   for (const block of blocks) {
@@ -23,29 +25,37 @@ function parsePosts(html) {
 
     if (linkMatch && titleMatch) {
       const cleanTitle = titleMatch[1].replace(/<[^>]+>/g, "").trim();
+      const fullLink = BASE_URL + linkMatch[1];
+      const titleKey = cleanTitle.toLowerCase();
+
+      if (seenLinks.has(fullLink) || seenTitles.has(titleKey)) continue;
+      seenLinks.add(fullLink);
+      seenTitles.add(titleKey);
+
       const image = imgMatch ? cleanPosterUrl(imgMatch[1]) : "";
 
       posts.push({
         title: cleanTitle,
-        link: BASE_URL + linkMatch[1],
+        link: fullLink,
         image,
       });
     }
   }
 
-  // Fallback agar search page par A10 block na ho
   if (posts.length === 0) {
-    const seen = new Set();
     const linkMatches = [...html.matchAll(/href="(\/movie\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/gi)];
     for (const m of linkMatches) {
       const href = m[1];
-      if (seen.has(href)) continue;
+      const fullLink = BASE_URL + href;
       const text = m[2].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-      if (text && text.length > 2) {
-        seen.add(href);
+      const titleKey = text.toLowerCase();
+
+      if (text && text.length > 2 && !seenLinks.has(fullLink) && !seenTitles.has(titleKey)) {
+        seenLinks.add(fullLink);
+        seenTitles.add(titleKey);
         posts.push({
           title: text,
-          link: BASE_URL + href,
+          link: fullLink,
           image: "",
         });
       }
@@ -69,7 +79,59 @@ function filterByQuery(posts, query) {
   });
 }
 
-exports.getPosts = async function ({ filter, page, signal }) {
+async function runSearch(params) {
+  const { searchQuery, query, page, signal } = params || {};
+  const q = String(searchQuery || query || "").trim();
+  if (!q) return [];
+
+  try {
+    const p = page || 1;
+    const urls = [
+      `${BASE_URL}/search.html?search=${encodeURIComponent(q)}&page=${p}`,
+      `${BASE_URL}/search.html?q=${encodeURIComponent(q)}&page=${p}`,
+    ];
+
+    for (const url of urls) {
+      const res = await fetch(url, { signal });
+      const html = await res.text();
+      const parsed = parsePosts(html);
+      if (parsed.length > 0) return filterByQuery(parsed, q);
+    }
+
+    const sources = [
+      `${BASE_URL}/`,
+      `${BASE_URL}/movie-category/1/Bollywood-Hindi-Movies.html`,
+      `${BASE_URL}/movie-category/21/South-Hindi-Dubbed-Movie.html`,
+      `${BASE_URL}/movie-category/4/Hollywood-Hindi-Movies.html`,
+      `${BASE_URL}/movie-category/42/Web-Series.html`,
+    ];
+
+    const collected = [];
+    const seenLinks = new Set();
+
+    for (const srcUrl of sources) {
+      const res = await fetch(srcUrl, { signal });
+      const html = await res.text();
+      for (const item of parsePosts(html)) {
+        if (!seenLinks.has(item.link)) {
+          seenLinks.add(item.link);
+          collected.push(item);
+        }
+      }
+    }
+
+    return filterByQuery(collected, q);
+  } catch (e) {
+    return [];
+  }
+}
+
+exports.getPosts = async function (params) {
+  const { filter, page, signal, searchQuery, query } = params || {};
+  if (searchQuery || query) {
+    return runSearch(params);
+  }
+
   try {
     let url = filter ? `${BASE_URL}${filter}` : `${BASE_URL}/`;
     if (page && page > 1) {
@@ -83,24 +145,5 @@ exports.getPosts = async function ({ filter, page, signal }) {
   }
 };
 
-exports.getSearchPosts = async function ({ searchQuery, page, signal }) {
-  try {
-    const q = (searchQuery || "").trim();
-    if (!q) return [];
-
-    const url = `${BASE_URL}/search.html?search=${encodeURIComponent(q)}&page=${page || 1}`;
-    const res = await fetch(url, { signal });
-    const html = await res.text();
-    let results = parsePosts(html);
-
-    if (results.length === 0) {
-      const homeRes = await fetch(`${BASE_URL}/`, { signal });
-      const homeHtml = await homeRes.text();
-      results = filterByQuery(parsePosts(homeHtml), q);
-    }
-
-    return results;
-  } catch (e) {
-    return [];
-  }
-};
+exports.getSearchPosts = runSearch;
+exports.searchPosts = runSearch;
