@@ -1,5 +1,5 @@
-const axios = require("axios");
-const cheerio = require("cheerio");
+import axios from "axios";
+import * as cheerio from "cheerio";
 
 const BASE_URL = "https://xprimehub.pics";
 
@@ -9,7 +9,7 @@ const headers = {
   Referer: BASE_URL + "/",
 };
 
-exports.getMeta = async function ({ link, signal }) {
+export const getMeta = async function ({ link, signal }: any) {
   try {
     const res = await axios.get(link, { headers, signal });
     const $ = cheerio.load(res.data);
@@ -34,11 +34,10 @@ exports.getMeta = async function ({ link, signal }) {
       $(".single-entry-body img").first().attr("src") ||
       "";
 
-    const linkList = [];
-    const seen = new Set();
+    const linkList: any[] = [];
+    const seen = new Set<string>();
     const body = $(".single-entry-body, .entry-content").first();
 
-    // Primary buttons aur nexdrive/vcloud links dono cover kiye gaye hain
     let anchors = body.find(
       "a.xp-download-btn, a.btn-download, a.post-download-btn"
     );
@@ -94,8 +93,8 @@ exports.getMeta = async function ({ link, signal }) {
       type: "movie",
       linkList,
     };
-  } catch (err) {
-    console.error("XPrimeHub getMeta error:", err.message);
+  } catch (err: any) {
+    console.error("XPrimeHub getMeta error:", err?.message);
     return {
       title: "",
       synopsis: "",
