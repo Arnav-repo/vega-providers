@@ -1,5 +1,5 @@
-const axios = require("axios");
-const cheerio = require("cheerio");
+import axios from "axios";
+import * as cheerio from "cheerio";
 
 const BASE_URL = "https://xprimehub.pics";
 
@@ -9,14 +9,14 @@ const headers = {
   Referer: BASE_URL + "/",
 };
 
-function parsePosts(html) {
+function parsePosts(html: string) {
   const $ = cheerio.load(html);
-  const posts = [];
-  const seen = new Set();
+  const posts: { title: string; link: string; image: string }[] = [];
+  const seen = new Set<string>();
 
   $(".generate-columns-container article").each((_, el) => {
     const titleEl = $(el).find("h2.entry-title a").first();
-    let link = titleEl.attr("href")?.trim();
+    let link = titleEl.attr("href")?.trim() || "";
     let title = titleEl.text().trim();
 
     if (!link || !title || seen.has(link)) return;
@@ -43,7 +43,11 @@ function parsePosts(html) {
   return posts;
 }
 
-exports.getPosts = async function ({ filter = "/", page = 1, signal }) {
+export const getPosts = async function ({
+  filter = "/",
+  page = 1,
+  signal,
+}: any) {
   try {
     let path = filter || "/";
     if (!path.startsWith("/")) path = "/" + path;
@@ -54,15 +58,19 @@ exports.getPosts = async function ({ filter = "/", page = 1, signal }) {
 
     const res = await axios.get(url, { headers, signal });
     return parsePosts(res.data);
-  } catch (err) {
-    console.error("XPrimeHub getPosts error:", err.message);
+  } catch (err: any) {
+    console.error("XPrimeHub getPosts error:", err?.message);
     return [];
   }
 };
 
-exports.getSearchPosts = async function ({ searchQuery, page = 1, signal }) {
+export const getSearchPosts = async function ({
+  searchQuery,
+  page = 1,
+  signal,
+}: any) {
   try {
-    const query = encodeURIComponent(searchQuery.trim());
+    const query = encodeURIComponent(String(searchQuery || "").trim());
     const url =
       page > 1
         ? `${BASE_URL}/page/${page}/?s=${query}`
@@ -70,8 +78,8 @@ exports.getSearchPosts = async function ({ searchQuery, page = 1, signal }) {
 
     const res = await axios.get(url, { headers, signal });
     return parsePosts(res.data);
-  } catch (err) {
-    console.error("XPrimeHub getSearchPosts error:", err.message);
+  } catch (err: any) {
+    console.error("XPrimeHub getSearchPosts error:", err?.message);
     return [];
   }
 };
