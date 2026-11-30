@@ -8,3 +8,11 @@
     "disabled": false
   }
 ]
+{
+  "value": "xprimehub",
+  "display_name": "XPrimeHub",
+  "type": "movie",
+  "icon": "https://xprimehub.pics/wp-content/uploads/2026/04/cropped-icon-192x192.png",
+  "version": "1.0",
+  "disabled": false
+}
