@@ -1,3 +1,6 @@
+const UA =
+  "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
+
 function decodeHtml(str) {
   return String(str || "")
     .replace(/&amp;/g, "&")
@@ -16,36 +19,80 @@ function randomHex(bytes) {
   return out;
 }
 
-function getOrigin(url) {
-  const m = String(url || "").match(/^(https?:\/\/[^/]+)/i);
-  return m ? m[1] : "";
+function resolveRelativeUrl(baseUrl, relPath) {
+  const rel = String(relPath || "").trim();
+  if (!rel) return "";
+  if (/^https?:\/\//i.test(rel)) return rel;
+  if (rel.startsWith("//")) return "https:" + rel;
+
+  const base = String(baseUrl || "").split("#")[0].split("?")[0];
+  const originMatch = base.match(/^(https?:\/\/[^/]+)/i);
+  const origin = originMatch ? originMatch[1] : "";
+  if (!origin) return rel;
+
+  if (rel.startsWith("/")) {
+    return origin + rel;
+  }
+
+  // Base URL ka folder path (/dl/) barkarar rakhta hai
+  const lastSlash = base.lastIndexOf("/");
+  const baseDir = lastSlash > origin.length ? base.slice(0, lastSlash + 1) : origin + "/";
+  return baseDir + rel;
+}
+
+function buildCookieHeader(res) {
+  try {
+    const raw =
+      res && res.headers && typeof res.headers.get === "function"
+        ? res.headers.get("set-cookie")
+        : "";
+    if (!raw) return "";
+    return raw
+      .split(/,(?=[^;]+=[^;]+)/)
+      .map((c) => c.split(";")[0].trim())
+      .filter(Boolean)
+      .join("; ");
+  } catch (e) {
+    return "";
+  }
 }
 
 async function resolveFastDl(fastDlUrl, signal) {
   try {
-    const res = await fetch(fastDlUrl, { signal });
+    const res = await fetch(fastDlUrl, {
+      headers: {
+        "User-Agent": UA,
+        Referer: "https://nexdrive.you/",
+      },
+      signal,
+    });
     if (!res.ok) return null;
+
+    const effectiveUrl = res.url || fastDlUrl;
     const html = await res.text();
 
     const btnMatch =
       html.match(/id=["']download-button["'][^>]+href=["']([^"']+)["']/i) ||
-      html.match(/href=["'](dl\.php\?[^"']+)["']/i);
+      html.match(/href=["']([^"']*dl\.php\?[^"']+)["']/i);
     if (!btnMatch) return null;
 
     const dlPath = decodeHtml(btnMatch[1]);
-    const origin = getOrigin(fastDlUrl);
-    const baseDlUrl = dlPath.startsWith("http")
-      ? dlPath
-      : `${origin}/${dlPath.replace(/^\/+/, "")}`;
+    const baseDlUrl = resolveRelativeUrl(effectiveUrl, dlPath);
+    if (!baseDlUrl) return null;
 
     const sep = baseDlUrl.includes("?") ? "&" : "?";
     const apiUrl = `${baseDlUrl}${sep}prepare=1&hash=${randomHex(12)}&cfs=${randomHex(8)}`;
 
+    const apiHeaders = {
+      "User-Agent": UA,
+      Accept: "application/json, text/plain, */*",
+      Referer: effectiveUrl,
+    };
+    const cookie = buildCookieHeader(res);
+    if (cookie) apiHeaders.Cookie = cookie;
+
     const apiRes = await fetch(apiUrl, {
-      headers: {
-        Accept: "application/json",
-        Referer: fastDlUrl,
-      },
+      headers: apiHeaders,
       signal,
     });
     if (!apiRes.ok) return null;
@@ -77,7 +124,13 @@ exports.getStream = async function ({ link, signal }) {
       return streams;
     }
 
-    const res = await fetch(link, { signal });
+    const res = await fetch(link, {
+      headers: {
+        "User-Agent": UA,
+        Referer: "https://vegamovies21.co.in/",
+      },
+      signal,
+    });
     if (!res.ok) return streams;
     const html = await res.text();
 
