@@ -1,4 +1,3 @@
-
 [
   {
     "value": "filmyfly",
@@ -11,8 +10,8 @@
   {
     "value": "vegamovies",
     "display_name": "VegaMovies",
-    "version": "1.0.0",
-    "icon": "https://vegamovies20.co.in/favicon.ico",
+    "version": "1.0.3",
+    "icon": "https://vegamovies21.co.in/templates/vegamovies/images/vegav2.png",
     "type": "global",
     "disabled": false
   }
