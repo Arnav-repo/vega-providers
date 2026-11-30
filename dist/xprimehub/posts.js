@@ -28,10 +28,7 @@ function cleanUrl(rawUrl) {
 function parsePosts(html) {
   const posts = [];
   const seen = new Set();
-  const text = String(html || "");
-
-  // <article ...> blocks split karke nikalna
-  const blocks = text.split(/<article\b[^>]*>/i).slice(1);
+  const blocks = String(html || "").split(/<article\b[^>]*>/i).slice(1);
 
   for (const block of blocks) {
     const titleLinkMatch =
@@ -44,12 +41,11 @@ function parsePosts(html) {
     const key = normUrl(fullLink);
     if (!fullLink || seen.has(key)) continue;
 
-    let title = decodeHtml(titleLinkMatch[2].replace(/<[^>]+>/g, ""));
+    let title = decodeHtml(titleLinkMatch[2]);
     title = title.replace(/\|\s*Free Download$/i, "").trim();
     if (!title) continue;
 
-    const imgMatch =
-      block.match(/<img[^>]+(?:data-src|data-lazy-src|src)="([^"]+)"/i);
+    const imgMatch = block.match(/<img[^>]+(?:data-src|data-lazy-src|src)="([^"]+)"/i);
     const image = imgMatch ? cleanUrl(imgMatch[1]) : "";
 
     seen.add(key);
@@ -65,17 +61,15 @@ async function runSearch(params) {
   if (!q) return [];
 
   const p = Number(page || 1);
-  const encoded = encodeURIComponent(q);
   const url =
     p > 1
-      ? `${BASE_URL}/page/${p}/?s=${encoded}`
-      : `${BASE_URL}/?s=${encoded}`;
+      ? `${BASE_URL}/page/${p}/?s=${encodeURIComponent(q)}`
+      : `${BASE_URL}/?s=${encodeURIComponent(q)}`;
 
   try {
     const res = await fetch(url, { signal });
     if (!res.ok) return [];
-    const html = await res.text();
-    return parsePosts(html);
+    return parsePosts(await res.text());
   } catch (e) {
     return [];
   }
@@ -83,9 +77,7 @@ async function runSearch(params) {
 
 exports.getPosts = async function (params) {
   const { filter, page, signal, searchQuery, query } = params || {};
-  if (searchQuery || query) {
-    return runSearch(params);
-  }
+  if (searchQuery || query) return runSearch(params);
 
   try {
     const p = Number(page || 1);
@@ -93,14 +85,10 @@ exports.getPosts = async function (params) {
     if (!path.startsWith("/")) path = "/" + path;
     if (!path.endsWith("/")) path += "/";
 
-    const baseUrl = `${BASE_URL}${path}`;
-    const pageUrl = p > 1 ? `${baseUrl}page/${p}/` : baseUrl;
-
+    const pageUrl = p > 1 ? `${BASE_URL}${path}page/${p}/` : `${BASE_URL}${path}`;
     const res = await fetch(pageUrl, { signal });
     if (!res.ok) return [];
-
-    const html = await res.text();
-    return parsePosts(html);
+    return parsePosts(await res.text());
   } catch (e) {
     return [];
   }
