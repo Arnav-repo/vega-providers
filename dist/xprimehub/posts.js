@@ -8,38 +8,34 @@ const BASE_URL = "https://xprimehub.pics";
 
 const headers = {
   "User-Agent":
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36",
   Accept:
-    "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+    "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
   "Accept-Language": "en-US,en;q=0.9",
   Cookie: "xla=s4t",
   Referer: BASE_URL + "/",
 };
 
-function parsePosts(html) {
+function parseHtmlPosts(html) {
   const $ = cheerio.load(html);
   const posts = [];
   const seen = new Set();
 
-  let articles = $(".generate-columns-container article");
-  if (!articles.length) {
-    articles = $("main article, article.post");
-  }
-
-  articles.each((_, el) => {
+  $("article").each((_, el) => {
     const titleEl = $(el)
-      .find("h2.entry-title a, .entry-title a, h2 a")
+      .find("h2.entry-title a, .entry-title a, h2 a, h3 a, a[rel='bookmark']")
       .first();
     let link = (titleEl.attr("href") || "").trim();
     let title = titleEl.text().trim();
 
     if (!link || !title || seen.has(link)) return;
     if (link.startsWith("/")) link = BASE_URL + link;
+    if (!link.startsWith(BASE_URL)) return;
     seen.add(link);
 
     title = title.replace(/\|\s*Free Download$/i, "").trim();
 
-    const imgEl = $(el).find(".post-image img, img").first();
+    const imgEl = $(el).find("img").first();
     let image =
       imgEl.attr("data-src") ||
       imgEl.attr("data-lazy-src") ||
@@ -47,14 +43,46 @@ function parsePosts(html) {
       "";
     if (image && image.startsWith("/")) image = BASE_URL + image;
 
-    posts.push({
-      title,
-      link,
-      image,
-    });
+    posts.push({ title, link, image });
   });
 
   return posts;
+}
+
+async function fetchWpApiPosts(page = 1, searchQuery = "", signal) {
+  const params = new URLSearchParams({
+    per_page: "20",
+    page: String(page || 1),
+  });
+  if (searchQuery) {
+    params.set("search", searchQuery.trim());
+  }
+
+  const res = await axios.get(`${BASE_URL}/wp-json/wp/v2/posts?${params.toString()}`, {
+    headers: { ...headers, Accept: "application/json" },
+    signal,
+    timeout: 15000,
+  });
+
+  if (!Array.isArray(res.data)) return [];
+
+  return res.data
+    .map((item) => {
+      const title = String(item?.title?.rendered || "")
+        .replace(/<[^>]+>/g, "")
+        .replace(/&#8211;|&ndash;/g, "-")
+        .replace(/&#038;|&amp;/g, "&")
+        .replace(/\|\s*Free Download$/i, "")
+        .trim();
+      const link = String(item?.link || "").trim();
+      if (!title || !link) return null;
+      return {
+        title,
+        link,
+        image: "",
+      };
+    })
+    .filter(Boolean);
 }
 
 const getPosts = async function (params = {}) {
@@ -76,25 +104,27 @@ const getPosts = async function (params = {}) {
       timeout: 15000,
     });
 
-    const posts = parsePosts(res.data);
-    if (posts.length) return posts;
+    const htmlPosts = parseHtmlPosts(res.data);
+    if (htmlPosts.length > 0) return htmlPosts;
+  } catch (_) {}
 
-    throw new Error(
-      `0 cards parsed (status ${res.status}, len ${String(res.data).length})`
-    );
-  } catch (err) {
-    throw new Error(`XPrimeHub getPosts failed: ${err.message}`);
+  try {
+    return await fetchWpApiPosts(page, "", signal);
+  } catch (_) {
+    return [];
   }
 };
 exports.getPosts = getPosts;
 
 const getSearchPosts = async function (params = {}) {
-  const searchQuery = params.searchQuery || params.query || "";
+  const searchQuery = String(params.searchQuery || params.query || "").trim();
   const page = Number(params.page) || 1;
   const signal = params.signal;
 
+  if (!searchQuery) return [];
+
   try {
-    const query = encodeURIComponent(String(searchQuery).trim());
+    const query = encodeURIComponent(searchQuery);
     const url =
       page > 1
         ? `${BASE_URL}/page/${page}/?s=${query}`
@@ -106,9 +136,14 @@ const getSearchPosts = async function (params = {}) {
       timeout: 15000,
     });
 
-    return parsePosts(res.data);
-  } catch (err) {
-    throw new Error(`XPrimeHub getSearchPosts failed: ${err.message}`);
+    const htmlPosts = parseHtmlPosts(res.data);
+    if (htmlPosts.length > 0) return htmlPosts;
+  } catch (_) {}
+
+  try {
+    return await fetchWpApiPosts(page, searchQuery, signal);
+  } catch (_) {
+    return [];
   }
 };
 exports.getSearchPosts = getSearchPosts;
