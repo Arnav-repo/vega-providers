@@ -20,11 +20,9 @@ function cleanUrl(rawUrl) {
   return url;
 }
 
-async function fetchMeta(params) {
-  const { link, signal } = params || {};
-  const targetUrl = cleanUrl(link || BASE_URL + "/");
-
+exports.getMeta = async function ({ link, signal }) {
   try {
+    const targetUrl = cleanUrl(link);
     const res = await fetch(targetUrl, {
       headers: {
         "User-Agent":
@@ -34,32 +32,33 @@ async function fetchMeta(params) {
       signal,
     });
 
-    const html = res.ok ? await res.text() : "";
+    const html = await res.text();
 
-    const h1Match =
+    const titleMatch =
       html.match(/<h1[^>]*class="[^"]*(?:single-post-title|entry-title)[^"]*"[^>]*>([\s\S]*?)<\/h1>/i) ||
+      html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i) ||
       html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
 
-    let title = h1Match ? decodeHtml(h1Match[1]) : "XPrimeHub";
+    const imgMatch =
+      html.match(/<meta[^>]+property="og:image"[^>]+content="([^"]+)"/i) ||
+      html.match(/<img[^>]+(?:data-src|data-lazy-src|src)="([^"]+)"/i);
+
+    const descMatch =
+      html.match(/<div[^>]*class="[^"]*xp-plot-box[^"]*"[^>]*>([\s\S]*?)<\/div>/i) ||
+      html.match(/<meta[^>]+name="description"[^>]+content="([^"]+)"/i);
+
+    let title = titleMatch ? decodeHtml(titleMatch[1]) : "";
     title = title
       .replace(/\s*[-–|]\s*XprimeHub.*$/i, "")
       .replace(/\|\s*Free Download$/i, "")
-      .trim() || "XPrimeHub";
+      .trim();
 
-    const ogImgMatch =
-      html.match(/<meta[^>]+property="og:image"[^>]+content="([^"]+)"/i) ||
-      html.match(/<img[^>]+(?:data-src|src)="([^"]+)"/i);
-    const image = ogImgMatch ? cleanUrl(ogImgMatch[1]) : "";
+    const image = imgMatch ? cleanUrl(imgMatch[1]) : "";
+    const synopsis = descMatch ? decodeHtml(descMatch[1]) : "";
 
-    const plotMatch =
-      html.match(/<div[^>]*class="[^"]*xp-plot-box[^"]*"[^>]*>([\s\S]*?)<\/div>/i) ||
-      html.match(/<meta[^>]+name="description"[^>]+content="([^"]+)"/i);
-    const synopsis = plotMatch ? decodeHtml(plotMatch[1]) : title;
-
-    const linkList = [];
+    const directLinks = [];
     const seen = new Set();
 
-    // Post page ke andar nexdrive / vcloud / download links dhoondhna
     const anchorRegex = /<a\b[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
     let m;
     while ((m = anchorRegex.exec(html)) !== null) {
@@ -67,43 +66,20 @@ async function fetchMeta(params) {
       const label = decodeHtml(m[2]) || "Download Link";
       if (!href || seen.has(href)) continue;
 
-      if (
-        /nexdrive|vcloud|fastdl|vegadrive|filebee|pixeldrain/i.test(href) ||
-        /download|server|watch|cloud|drive/i.test(label)
-      ) {
+      if (/nexdrive|vcloud|fastdl|vegadrive|filebee|pixeldrain/i.test(href)) {
         seen.add(href);
-        const quality =
-          (title + " " + label).match(/\b(480p|720p|1080p|4K)\b/i)?.[1] ||
-          "720p";
-
-        linkList.push({
+        directLinks.push({
           title: label,
-          quality,
-          episodesLink: "",
-          directLinks: [
-            {
-              title: label,
-              link: href,
-              type: "movie",
-            },
-          ],
+          link: href,
         });
       }
     }
 
-    // Agar linkList khali ho toh fallback link taaki Vega metadata valid maane
-    if (!linkList.length) {
+    const linkList = [];
+    if (directLinks.length) {
       linkList.push({
-        title: "Open Source Link",
-        quality: "720p",
-        episodesLink: "",
-        directLinks: [
-          {
-            title: "Server 1",
-            link: targetUrl,
-            type: "movie",
-          },
-        ],
+        title: title || "Download / Stream Links",
+        directLinks,
       });
     }
 
@@ -111,34 +87,20 @@ async function fetchMeta(params) {
       title,
       synopsis,
       image,
-      imdbId: "",
-      type: "movie",
+      type:
+        title.toLowerCase().includes("season") ||
+        /\bs0\d\b/i.test(title)
+          ? "series"
+          : "movie",
       linkList,
     };
   } catch (e) {
     return {
-      title: "XPrimeHub",
+      title: "",
       synopsis: "",
       image: "",
-      imdbId: "",
       type: "movie",
-      linkList: [
-        {
-          title: "Fallback Link",
-          quality: "720p",
-          episodesLink: "",
-          directLinks: [
-            {
-              title: "Server 1",
-              link: targetUrl,
-              type: "movie",
-            },
-          ],
-        },
-      ],
+      linkList: [],
     };
   }
-}
-
-exports.getMeta = fetchMeta;
-exports.meta = fetchMeta;
+};
