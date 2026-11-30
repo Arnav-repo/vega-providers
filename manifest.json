@@ -3,16 +3,16 @@
     "value": "filmyfly",
     "display_name": "FilmyFly",
     "version": "1.25",
-    "icon": "https://img.iwebp.store/images/afaa901b76bc48d57a346319423035dd384208.webp",
+    "icon": "APNI_PURANI_FILMYFLY_ICON_LINK_YAHAN_RAHEGI",
     "type": "global",
+    "disabled": false
+  },
+  {
+    "value": "xprimehub",
+    "display_name": "XPrimeHub",
+    "type": "movie",
+    "icon": "https://xprimehub.pics/wp-content/uploads/2026/04/cropped-icon-192x192.png",
+    "version": "1.0",
     "disabled": false
   }
 ]
-{
-  "value": "xprimehub",
-  "display_name": "XPrimeHub",
-  "type": "movie",
-  "icon": "https://xprimehub.pics/wp-content/uploads/2026/04/cropped-icon-192x192.png",
-  "version": "1.0",
-  "disabled": false
-}
