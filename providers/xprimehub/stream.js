@@ -1,5 +1,5 @@
-const axios = require("axios");
-const cheerio = require("cheerio");
+import axios from "axios";
+import * as cheerio from "cheerio";
 
 const headers = {
   "User-Agent":
@@ -7,36 +7,35 @@ const headers = {
   Referer: "https://xprimehub.pics/",
 };
 
-function decodeBase64(str) {
+function decodeBase64(str: string): string {
   if (typeof Buffer !== "undefined") {
     return Buffer.from(str, "base64").toString("utf-8");
   }
   return atob(str);
 }
 
-async function resolveVCloud(vcloudUrl, signal) {
-  const streams = [];
+async function resolveVCloud(vcloudUrl: string, signal: any) {
+  const streams: { server: string; link: string; type: string }[] = [];
 
-  // Stage 1: Initial vcloud.my page fetch karna
   const stage1Res = await axios.get(vcloudUrl, {
     headers: { ...headers, Referer: "https://nexdrive.beer/" },
     signal,
   });
-  const stage1Html = stage1Res.data;
+  const stage1Html: string = stage1Res.data;
 
-  // Double Base64 encoded URL nikalna: var url = atob(atob('...'));
-  const b64Match = stage1Html.match(/atob\(\s*atob\(\s*['"]([^'"]+)['"]\s*\)\s*\)/i);
+  const b64Match = stage1Html.match(
+    /atob\(\s*atob\(\s*['"]([^'"]+)['"]\s*\)\s*\)/i
+  );
   let stage2Url = vcloudUrl;
 
   if (b64Match && b64Match[1]) {
     try {
       stage2Url = decodeBase64(decodeBase64(b64Match[1])).trim();
-    } catch (e) {
-      console.error("VCloud base64 decode error:", e.message);
+    } catch (e: any) {
+      console.error("VCloud base64 decode error:", e?.message);
     }
   }
 
-  // Stage 2: ?token=... page fetch karna
   const stage2Res =
     stage2Url !== vcloudUrl
       ? await axios.get(stage2Url, {
@@ -45,11 +44,12 @@ async function resolveVCloud(vcloudUrl, signal) {
         })
       : stage1Res;
 
-  const stage2Html = stage2Res.data;
+  const stage2Html: string = stage2Res.data;
   const $ = cheerio.load(stage2Html);
 
-  // 1. Direct Cloudflare R2 MP4 stream (android_launch script se)
-  const r2Match = stage2Html.match(/createIntentURL\(\{\s*host:\s*['"]([^'"]+)['"]/i);
+  const r2Match = stage2Html.match(
+    /createIntentURL\(\{\s*host:\s*['"]([^'"]+)['"]/i
+  );
   if (r2Match && r2Match[1]) {
     streams.push({
       server: "V-Cloud Direct (Fast)",
@@ -58,7 +58,6 @@ async function resolveVCloud(vcloudUrl, signal) {
     });
   }
 
-  // 2. FSL Server (#fsl + dynamic minute token)
   const fslHref = $("#fsl").attr("href")?.trim();
   if (fslHref) {
     const fslFinal = `${fslHref}1${new Date().getMinutes()}`;
@@ -69,7 +68,6 @@ async function resolveVCloud(vcloudUrl, signal) {
     });
   }
 
-  // 3. Pixeldrain direct file URL
   const pxlHref = $("#pxl-1").attr("href")?.trim();
   if (pxlHref && pxlHref.includes("pixeldrain")) {
     const pxlDirect = pxlHref.replace("/u/", "/api/file/");
@@ -83,7 +81,7 @@ async function resolveVCloud(vcloudUrl, signal) {
   return streams;
 }
 
-exports.getStream = async function ({ link, signal }) {
+export const getStream = async function ({ link, signal }: any) {
   try {
     if (/\.(mp4|m3u8|mkv)(\?|$)/i.test(link)) {
       return [
@@ -97,11 +95,10 @@ exports.getStream = async function ({ link, signal }) {
 
     let targetLinks = [link];
 
-    // Agar link nexdrive.beer ka hai, toh andar se vcloud.my aur baaki server links nikalo
     if (link.includes("nexdrive")) {
       const nexRes = await axios.get(link, { headers, signal });
       const $ = cheerio.load(nexRes.data);
-      const found = [];
+      const found: string[] = [];
 
       $(".entry-inner a").each((_, el) => {
         const href = $(el).attr("href")?.trim();
@@ -111,24 +108,26 @@ exports.getStream = async function ({ link, signal }) {
       });
 
       if (found.length) {
-        // V-Cloud ko pehle priority dein
-        found.sort((a, b) => (b.includes("vcloud") ? 1 : 0) - (a.includes("vcloud") ? 1 : 0));
+        found.sort(
+          (a, b) =>
+            (b.includes("vcloud") ? 1 : 0) - (a.includes("vcloud") ? 1 : 0)
+        );
         targetLinks = found;
       }
     }
 
-    const allStreams = [];
+    const allStreams: { server: string; link: string; type: string }[] = [];
     for (const tLink of targetLinks) {
       if (tLink.includes("vcloud")) {
         const vcStreams = await resolveVCloud(tLink, signal);
         allStreams.push(...vcStreams);
-        if (allStreams.length) break; // V-Cloud mil gaya toh kaafi hai
+        if (allStreams.length) break;
       }
     }
 
     return allStreams;
-  } catch (err) {
-    console.error("XPrimeHub getStream error:", err.message);
+  } catch (err: any) {
+    console.error("XPrimeHub getStream error:", err?.message);
     return [];
   }
 };
