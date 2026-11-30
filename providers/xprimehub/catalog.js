@@ -1,4 +1,4 @@
-exports.catalog = [
+export const catalog = [
   { title: "Latest", filter: "/" },
   { title: "Hindi Dubbed", filter: "/hindi-dubbed/" },
   { title: "Dual Audio", filter: "/dual-audio/" },
@@ -13,7 +13,7 @@ exports.catalog = [
   { title: "XPrime", filter: "/xprime/" },
 ];
 
-exports.genres = [
+export const genres = [
   { title: "Korean", filter: "/korean/" },
   { title: "Japanese", filter: "/japanese/" },
   { title: "Russian", filter: "/russian/" },
