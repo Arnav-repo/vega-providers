@@ -1,149 +1,110 @@
-"use strict";
-Object.defineProperty(exports, "__esModule", { value: true });
-exports.getSearchPosts = exports.getPosts = void 0;
-const axios = require("axios");
-const cheerio = require("cheerio");
-
 const BASE_URL = "https://xprimehub.pics";
 
-const headers = {
-  "User-Agent":
-    "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36",
-  Accept:
-    "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-  "Accept-Language": "en-US,en;q=0.9",
-  Cookie: "xla=s4t",
-  Referer: BASE_URL + "/",
-};
+function normUrl(link) {
+  return String(link || "").trim().replace(/\/+$/, "").toLowerCase();
+}
 
-function parseHtmlPosts(html) {
-  const $ = cheerio.load(html);
+function decodeHtml(str) {
+  return String(str || "")
+    .replace(/&#8211;|&ndash;/g, "-")
+    .replace(/&#8217;|&rsquo;/g, "'")
+    .replace(/&#038;|&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/&#039;|&apos;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function cleanUrl(rawUrl) {
+  if (!rawUrl) return "";
+  let url = String(rawUrl).trim();
+  if (url.startsWith("//")) url = "https:" + url;
+  else if (url.startsWith("/")) url = BASE_URL + url;
+  return url;
+}
+
+function parsePosts(html) {
   const posts = [];
   const seen = new Set();
+  const text = String(html || "");
 
-  $("article").each((_, el) => {
-    const titleEl = $(el)
-      .find("h2.entry-title a, .entry-title a, h2 a, h3 a, a[rel='bookmark']")
-      .first();
-    let link = (titleEl.attr("href") || "").trim();
-    let title = titleEl.text().trim();
+  // <article ...> blocks split karke nikalna
+  const blocks = text.split(/<article\b[^>]*>/i).slice(1);
 
-    if (!link || !title || seen.has(link)) return;
-    if (link.startsWith("/")) link = BASE_URL + link;
-    if (!link.startsWith(BASE_URL)) return;
-    seen.add(link);
+  for (const block of blocks) {
+    const titleLinkMatch =
+      block.match(/<h2[^>]*class="[^"]*entry-title[^"]*"[^>]*>[\s\S]*?<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i) ||
+      block.match(/<a[^>]+href="([^"]+)"[^>]*rel="bookmark"[^>]*>([\s\S]*?)<\/a>/i);
 
+    if (!titleLinkMatch) continue;
+
+    const fullLink = cleanUrl(titleLinkMatch[1]);
+    const key = normUrl(fullLink);
+    if (!fullLink || seen.has(key)) continue;
+
+    let title = decodeHtml(titleLinkMatch[2].replace(/<[^>]+>/g, ""));
     title = title.replace(/\|\s*Free Download$/i, "").trim();
+    if (!title) continue;
 
-    const imgEl = $(el).find("img").first();
-    let image =
-      imgEl.attr("data-src") ||
-      imgEl.attr("data-lazy-src") ||
-      imgEl.attr("src") ||
-      "";
-    if (image && image.startsWith("/")) image = BASE_URL + image;
+    const imgMatch =
+      block.match(/<img[^>]+(?:data-src|data-lazy-src|src)="([^"]+)"/i);
+    const image = imgMatch ? cleanUrl(imgMatch[1]) : "";
 
-    posts.push({ title, link, image });
-  });
+    seen.add(key);
+    posts.push({ title, link: fullLink, image });
+  }
 
   return posts;
 }
 
-async function fetchWpApiPosts(page = 1, searchQuery = "", signal) {
-  const params = new URLSearchParams({
-    per_page: "20",
-    page: String(page || 1),
-  });
-  if (searchQuery) {
-    params.set("search", searchQuery.trim());
-  }
+async function runSearch(params) {
+  const { searchQuery, query, page, signal } = params || {};
+  const q = String(searchQuery || query || "").trim();
+  if (!q) return [];
 
-  const res = await axios.get(`${BASE_URL}/wp-json/wp/v2/posts?${params.toString()}`, {
-    headers: { ...headers, Accept: "application/json" },
-    signal,
-    timeout: 15000,
-  });
-
-  if (!Array.isArray(res.data)) return [];
-
-  return res.data
-    .map((item) => {
-      const title = String(item?.title?.rendered || "")
-        .replace(/<[^>]+>/g, "")
-        .replace(/&#8211;|&ndash;/g, "-")
-        .replace(/&#038;|&amp;/g, "&")
-        .replace(/\|\s*Free Download$/i, "")
-        .trim();
-      const link = String(item?.link || "").trim();
-      if (!title || !link) return null;
-      return {
-        title,
-        link,
-        image: "",
-      };
-    })
-    .filter(Boolean);
-}
-
-const getPosts = async function (params = {}) {
-  const filter = params.filter || params.url || "/";
-  const page = Number(params.page) || 1;
-  const signal = params.signal;
+  const p = Number(page || 1);
+  const encoded = encodeURIComponent(q);
+  const url =
+    p > 1
+      ? `${BASE_URL}/page/${p}/?s=${encoded}`
+      : `${BASE_URL}/?s=${encoded}`;
 
   try {
-    let path = String(filter || "/");
+    const res = await fetch(url, { signal });
+    if (!res.ok) return [];
+    const html = await res.text();
+    return parsePosts(html);
+  } catch (e) {
+    return [];
+  }
+}
+
+exports.getPosts = async function (params) {
+  const { filter, page, signal, searchQuery, query } = params || {};
+  if (searchQuery || query) {
+    return runSearch(params);
+  }
+
+  try {
+    const p = Number(page || 1);
+    let path = String(filter || "/").trim();
     if (!path.startsWith("/")) path = "/" + path;
     if (!path.endsWith("/")) path += "/";
 
-    const url =
-      page > 1 ? `${BASE_URL}${path}page/${page}/` : `${BASE_URL}${path}`;
+    const baseUrl = `${BASE_URL}${path}`;
+    const pageUrl = p > 1 ? `${baseUrl}page/${p}/` : baseUrl;
 
-    const res = await axios.get(url, {
-      headers,
-      signal,
-      timeout: 15000,
-    });
+    const res = await fetch(pageUrl, { signal });
+    if (!res.ok) return [];
 
-    const htmlPosts = parseHtmlPosts(res.data);
-    if (htmlPosts.length > 0) return htmlPosts;
-  } catch (_) {}
-
-  try {
-    return await fetchWpApiPosts(page, "", signal);
-  } catch (_) {
+    const html = await res.text();
+    return parsePosts(html);
+  } catch (e) {
     return [];
   }
 };
-exports.getPosts = getPosts;
 
-const getSearchPosts = async function (params = {}) {
-  const searchQuery = String(params.searchQuery || params.query || "").trim();
-  const page = Number(params.page) || 1;
-  const signal = params.signal;
-
-  if (!searchQuery) return [];
-
-  try {
-    const query = encodeURIComponent(searchQuery);
-    const url =
-      page > 1
-        ? `${BASE_URL}/page/${page}/?s=${query}`
-        : `${BASE_URL}/?s=${query}`;
-
-    const res = await axios.get(url, {
-      headers,
-      signal,
-      timeout: 15000,
-    });
-
-    const htmlPosts = parseHtmlPosts(res.data);
-    if (htmlPosts.length > 0) return htmlPosts;
-  } catch (_) {}
-
-  try {
-    return await fetchWpApiPosts(page, searchQuery, signal);
-  } catch (_) {
-    return [];
-  }
-};
-exports.getSearchPosts = getSearchPosts;
+exports.getSearchPosts = runSearch;
+exports.searchPosts = runSearch;
