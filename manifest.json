@@ -6,13 +6,4 @@
     "icon": "https://img.iwebp.store/images/afaa901b76bc48d57a346319423035dd384208.webp",
     "type": "global",
     "disabled": false
-  },
-  {
-    "value": "vegamovies",
-    "display_name": "VegaMovies",
-    "version": "1.0.6",
-    "icon": "https://vegamovies21.co.in/templates/vegamovies/images/vegav2.png",
-    "type": "global",
-    "disabled": false
   }
-]
