@@ -1,5 +1,5 @@
-// @vega-provider vega
-// @vega-version "1.0.3"
+// @vega-provider vegamovies
+// @vega-version "1.0.4"
 "use strict";
 var __defProp = Object.defineProperty,
   __defProps = Object.defineProperties,
