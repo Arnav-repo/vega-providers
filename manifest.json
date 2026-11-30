@@ -10,7 +10,7 @@
   {
     "value": "vegamovies",
     "display_name": "VegaMovies",
-    "version": "1.0.4",
+    "version": "1.0.5",
     "icon": "https://vegamovies21.co.in/templates/vegamovies/images/vegav2.png",
     "type": "global",
     "disabled": false
