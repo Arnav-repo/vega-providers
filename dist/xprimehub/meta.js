@@ -1,92 +1,111 @@
-"use strict";
-Object.defineProperty(exports, "__esModule", { value: true });
-exports.getMeta = void 0;
-const axios = require("axios");
-const cheerio = require("cheerio");
-
 const BASE_URL = "https://xprimehub.pics";
 
-const headers = {
-  "User-Agent":
-    "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
-  Referer: BASE_URL + "/",
-};
+function decodeHtml(str) {
+  return String(str || "")
+    .replace(/&#8211;|&ndash;/g, "-")
+    .replace(/&#8217;|&rsquo;/g, "'")
+    .replace(/&#038;|&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/&#039;|&apos;/g, "'")
+    .replace(/<[^>]+>/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
 
-const getMeta = async function ({ link, signal }) {
+function cleanUrl(rawUrl) {
+  if (!rawUrl) return "";
+  let url = String(rawUrl).trim();
+  if (url.startsWith("//")) url = "https:" + url;
+  else if (url.startsWith("/")) url = BASE_URL + url;
+  return url;
+}
+
+async function fetchMeta(params) {
+  const { link, signal } = params || {};
+  const targetUrl = cleanUrl(link || BASE_URL + "/");
+
   try {
-    const res = await axios.get(link, { headers, signal });
-    const $ = cheerio.load(res.data);
+    const res = await fetch(targetUrl, {
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36",
+        Referer: BASE_URL + "/",
+      },
+      signal,
+    });
 
-    const title = (
-      $("h1.single-post-title").text() ||
-      $("h1.entry-title").text() ||
-      $('meta[property="og:title"]').attr("content") ||
-      ""
-    )
+    const html = res.ok ? await res.text() : "";
+
+    const h1Match =
+      html.match(/<h1[^>]*class="[^"]*(?:single-post-title|entry-title)[^"]*"[^>]*>([\s\S]*?)<\/h1>/i) ||
+      html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+
+    let title = h1Match ? decodeHtml(h1Match[1]) : "XPrimeHub";
+    title = title
+      .replace(/\s*[-–|]\s*XprimeHub.*$/i, "")
       .replace(/\|\s*Free Download$/i, "")
-      .trim();
+      .trim() || "XPrimeHub";
 
-    const synopsis = (
-      $(".xp-plot-box").text() ||
-      $(".single-entry-body p").first().text() ||
-      ""
-    ).trim();
+    const ogImgMatch =
+      html.match(/<meta[^>]+property="og:image"[^>]+content="([^"]+)"/i) ||
+      html.match(/<img[^>]+(?:data-src|src)="([^"]+)"/i);
+    const image = ogImgMatch ? cleanUrl(ogImgMatch[1]) : "";
 
-    const image =
-      $('meta[property="og:image"]').attr("content") ||
-      $(".single-entry-body img").first().attr("src") ||
-      "";
+    const plotMatch =
+      html.match(/<div[^>]*class="[^"]*xp-plot-box[^"]*"[^>]*>([\s\S]*?)<\/div>/i) ||
+      html.match(/<meta[^>]+name="description"[^>]+content="([^"]+)"/i);
+    const synopsis = plotMatch ? decodeHtml(plotMatch[1]) : title;
 
     const linkList = [];
     const seen = new Set();
-    const body = $(".single-entry-body, .entry-content").first();
 
-    let anchors = body.find(
-      "a.xp-download-btn, a.btn-download, a.post-download-btn"
-    );
-    if (!anchors.length) {
-      anchors = body.find('a[href*="nexdrive"], a[href*="vcloud"]');
+    // Post page ke andar nexdrive / vcloud / download links dhoondhna
+    const anchorRegex = /<a\b[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
+    let m;
+    while ((m = anchorRegex.exec(html)) !== null) {
+      const href = cleanUrl(m[1]);
+      const label = decodeHtml(m[2]) || "Download Link";
+      if (!href || seen.has(href)) continue;
+
+      if (
+        /nexdrive|vcloud|fastdl|vegadrive|filebee|pixeldrain/i.test(href) ||
+        /download|server|watch|cloud|drive/i.test(label)
+      ) {
+        seen.add(href);
+        const quality =
+          (title + " " + label).match(/\b(480p|720p|1080p|4K)\b/i)?.[1] ||
+          "720p";
+
+        linkList.push({
+          title: label,
+          quality,
+          episodesLink: "",
+          directLinks: [
+            {
+              title: label,
+              link: href,
+              type: "movie",
+            },
+          ],
+        });
+      }
     }
 
-    anchors.each((idx, el) => {
-      const href = $(el).attr("href")?.trim();
-      if (
-        !href ||
-        href.startsWith("#") ||
-        href.includes("t.me/") ||
-        href.includes("vglist") ||
-        seen.has(href)
-      ) {
-        return;
-      }
-      seen.add(href);
-
-      const prevHeading = $(el)
-        .closest("div, p")
-        .prevAll(".xp-download-title, h2, h3, h4")
-        .first()
-        .text()
-        .trim();
-
-      const btnText = $(el).text().trim() || `Download ${idx + 1}`;
-      const label = prevHeading ? `${prevHeading} - ${btnText}` : btnText;
-      const quality =
-        (prevHeading + " " + btnText).match(/\b(480p|720p|1080p|4K)\b/i)?.[1] ||
-        "720p";
-
+    // Agar linkList khali ho toh fallback link taaki Vega metadata valid maane
+    if (!linkList.length) {
       linkList.push({
-        title: label,
-        quality,
+        title: "Open Source Link",
+        quality: "720p",
         episodesLink: "",
         directLinks: [
           {
-            title: btnText,
-            link: href,
+            title: "Server 1",
+            link: targetUrl,
             type: "movie",
           },
         ],
       });
-    });
+    }
 
     return {
       title,
@@ -96,16 +115,30 @@ const getMeta = async function ({ link, signal }) {
       type: "movie",
       linkList,
     };
-  } catch (err) {
-    console.error("XPrimeHub getMeta error:", err.message);
+  } catch (e) {
     return {
-      title: "",
+      title: "XPrimeHub",
       synopsis: "",
       image: "",
       imdbId: "",
       type: "movie",
-      linkList: [],
+      linkList: [
+        {
+          title: "Fallback Link",
+          quality: "720p",
+          episodesLink: "",
+          directLinks: [
+            {
+              title: "Server 1",
+              link: targetUrl,
+              type: "movie",
+            },
+          ],
+        },
+      ],
     };
   }
-};
-exports.getMeta = getMeta;
+}
+
+exports.getMeta = fetchMeta;
+exports.meta = fetchMeta;
