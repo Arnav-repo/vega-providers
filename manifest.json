@@ -125,7 +125,7 @@
     "version": "2.5",
     "icon": "",
     "type": "global",
-    "disabled": true
+    "disabled": false
   },
   {
     "display_name": "MovieBox Web",
@@ -134,7 +134,7 @@
     "hasSettings": true,
     "icon": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/movieBoxWeb.png",
     "type": "global",
-    "disabled": false
+    "disabled": true
   },
   {
     "display_name": "GokuHD",
