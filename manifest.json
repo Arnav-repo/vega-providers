@@ -590,6 +590,15 @@
     "moduleVersionHeader": true
   },
   {
+    "display_name": "Pornhub",
+    "value": "pornhub",
+    "version": "1.0",
+    "icon": "https://www.pornhub.org/favicon.ico",
+    "type": "global",
+    "disabled": false,
+    "adult": true
+  },
+  {
     "display_name": "Kartoons2",
     "value": "kartoons2",
     "version": "1.01",
