@@ -361,7 +361,7 @@
     "version": "1.5",
     "icon": "",
     "type": "india",
-    "disabled": true
+    "disabled": false
   },
   {
     "display_name": "RogMovies",
