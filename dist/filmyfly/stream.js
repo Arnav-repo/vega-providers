@@ -77,6 +77,10 @@ function isMediaContentType(ct) {
   );
 }
 
+function isBlockedHost(url) {
+  return /fffast\.filesdl\.in|zdownload\.php/i.test(String(url || ""));
+}
+
 function resolveUrl(href, base) {
   try {
     return new URL(href, base).toString().replace(/^http:\/\//i, "https://");
@@ -130,14 +134,14 @@ function extractDirectLinks(html, baseUrl) {
   const found = [];
   const add = (raw) => {
     const u = resolveUrl(String(raw || "").replace(/&amp;/g, "&").trim(), baseUrl);
-    if (u && /^https:\/\//i.test(u) && !found.includes(u)) found.push(u);
+    if (u && /^https:\/\//i.test(u) && !isBlockedHost(u) && !found.includes(u)) {
+      found.push(u);
+    }
   };
 
   const patterns = [
-    /https?:\/\/[^"'\s<>]*\/(?:z?download|dl|file)\.php\?[^"'\s<>]+/gi,
-    /["'](\/?(?:z?download|dl|file)\.php\?[^"'\s<>]+)["']/gi,
     /https?:\/\/[^"'\s<>]+\.(?:mp4|mkv|m3u8)(?:\?[^"'\s<>]*)?/gi,
-    /https?:\/\/[^"'\s<>]*(?:googleusercontent\.com|workers\.dev|r2\.dev|r2\.cloudflarestorage\.com|cloudflarestorage\.com|pixeldrain\.(?:com|dev)\/api\/file\/|fffast\.filesdl\.in|fastdl|fsl\.)[^"'\s<>]*/gi,
+    /https?:\/\/[^"'\s<>]*(?:googleusercontent\.com|workers\.dev|r2\.dev|r2\.cloudflarestorage\.com|cloudflarestorage\.com|pixeldrain\.(?:com|dev)\/api\/file\/|fastdl|fsl\.)[^"'\s<>]*/gi,
   ];
 
   for (const re of patterns) {
@@ -146,7 +150,6 @@ function extractDirectLinks(html, baseUrl) {
     }
   }
 
-  // Pixeldrain /u/<id> -> /api/file/<id>?download
   for (const m of String(html || "").matchAll(/https?:\/\/(pixeldrain\.(?:dev|com))\/u\/([A-Za-z0-9_-]+)/gi)) {
     add(`https://${m[1]}/api/file/${m[2]}?download`);
   }
@@ -163,7 +166,6 @@ async function resolveHubCloud(url, referer, signal) {
       return direct1.map((u) => ({ url: u, referer: "" }));
     }
 
-    // Step 1 -> Step 2: gamerxyt.com/hubcloud.php?... link nikalo
     const nextMatch =
       page1.html.match(/https?:\/\/[^"'\s<>]*hubcloud\.php\?[^"'\s<>]+/i) ||
       page1.html.match(/id=["']download["'][^>]+href=["']([^"']+)["']/i) ||
@@ -199,6 +201,7 @@ function extractCandidates(html, currentUrl) {
       !href ||
       seen.has(href) ||
       href === currentUrl ||
+      isBlockedHost(href) ||
       /t\.me|telegram|whatsapp|instagram|facebook|youtube|twitter|login\.html|policy\.html|dmca\.html|contact\.html/i.test(href)
     ) {
       continue;
@@ -241,7 +244,7 @@ exports.getStream = async function ({ link, signal }) {
     const streams = [];
     const seen = new Set();
     const pushStream = (server, mediaUrl, quality, referer, cookie) => {
-      if (!mediaUrl || seen.has(mediaUrl)) return;
+      if (!mediaUrl || seen.has(mediaUrl) || isBlockedHost(mediaUrl)) return;
       seen.add(mediaUrl);
       const type = /\.m3u8(\?|$)/i.test(mediaUrl)
         ? "m3u8"
@@ -260,7 +263,6 @@ exports.getStream = async function ({ link, signal }) {
         const quality = qMatch ? qMatch[1] : "HD";
         const label = `FilmyFly ${quality} - ${item.label.slice(0, 28)}`;
 
-        // HubCloud links (animation / dual-audio movies)
         if (/hubcloud/i.test(item.href)) {
           const hcStreams = await resolveHubCloud(item.href, lmFinalUrl, signal);
           for (const s of hcStreams) {
@@ -270,7 +272,6 @@ exports.getStream = async function ({ link, signal }) {
           continue;
         }
 
-        // FilesDL links
         let targetUrl = item.href;
         if (targetUrl.includes("filesdl") && !targetUrl.includes("?d=")) {
           targetUrl += (targetUrl.includes("?") ? "&" : "?") + "d=1";
