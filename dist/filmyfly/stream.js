@@ -126,59 +126,6 @@ async function fetchWithVddos(url, referer, signal) {
   return { html: "", finalUrl: currentUrl, isDirectMedia: false, cookie: headers.Cookie || "" };
 }
 
-async function resolveFinalMedia(url, referer, cookie, signal) {
-  let current = url;
-  const headers = { "User-Agent": UA };
-  if (referer) headers.Referer = referer;
-  if (cookie) headers.Cookie = cookie;
-
-  for (let hop = 0; hop < 3; hop++) {
-    try {
-      const res = await fetch(current, {
-        headers,
-        signal,
-        credentials: "omit",
-        redirect: "manual",
-      });
-
-      const loc = res.headers.get("location");
-      if (loc && res.status >= 300 && res.status < 400) {
-        current = resolveUrl(loc, current);
-        // Googleusercontent ya direct CDN milte hi return kar do
-        if (/googleusercontent\.com|workers\.dev|r2\.dev|\.(mp4|mkv|m3u8)(\?|$)/i.test(current)) {
-          return { url: current, referer: "" };
-        }
-        continue;
-      }
-
-      const ct = res.headers.get("content-type") || "";
-      if (isMediaContentType(ct)) {
-        return { url: res.url || current, referer };
-      }
-
-      if (/text\/html/i.test(ct)) {
-        const html = await res.text();
-        const nextMatch =
-          html.match(/<meta[^>]+http-equiv=["']refresh["'][^>]+url=([^"'>\s]+)/i) ||
-          html.match(/window\.location(?:\.href)?\s*=\s*["']([^"']+)["']/i) ||
-          html.match(/https?:\/\/[^"'\s<>]*(?:googleusercontent\.com|workers\.dev|r2\.dev|cloudflarestorage\.com)[^"'\s<>]*/i) ||
-          html.match(/https?:\/\/[^"'\s<>]+\.(?:mp4|mkv|m3u8)(?:\?[^"'\s<>]*)?/i);
-
-        if (nextMatch) {
-          current = resolveUrl((nextMatch[1] || nextMatch[0]).replace(/&amp;/g, "&"), current);
-          continue;
-        }
-        return null;
-      }
-
-      return { url: current, referer };
-    } catch (e) {
-      return { url: current, referer };
-    }
-  }
-  return { url: current, referer };
-}
-
 function extractDirectLinks(html, baseUrl) {
   const found = [];
   const add = (raw) => {
@@ -190,7 +137,7 @@ function extractDirectLinks(html, baseUrl) {
     /https?:\/\/[^"'\s<>]*\/(?:z?download|dl|file)\.php\?[^"'\s<>]+/gi,
     /["'](\/?(?:z?download|dl|file)\.php\?[^"'\s<>]+)["']/gi,
     /https?:\/\/[^"'\s<>]+\.(?:mp4|mkv|m3u8)(?:\?[^"'\s<>]*)?/gi,
-    /https?:\/\/[^"'\s<>]*(?:googleusercontent\.com|workers\.dev|r2\.dev|cloudflarestorage\.com|pixeldrain\.com\/api\/file\/|fffast\.filesdl\.in|fastdl|fsl\.)[^"'\s<>]*/gi,
+    /https?:\/\/[^"'\s<>]*(?:googleusercontent\.com|workers\.dev|r2\.dev|r2\.cloudflarestorage\.com|cloudflarestorage\.com|pixeldrain\.(?:com|dev)\/api\/file\/|fffast\.filesdl\.in|fastdl|fsl\.)[^"'\s<>]*/gi,
   ];
 
   for (const re of patterns) {
@@ -198,7 +145,75 @@ function extractDirectLinks(html, baseUrl) {
       add(m[1] || m[0]);
     }
   }
+
+  // Pixeldrain /u/<id> -> /api/file/<id>?download
+  for (const m of String(html || "").matchAll(/https?:\/\/(pixeldrain\.(?:dev|com))\/u\/([A-Za-z0-9_-]+)/gi)) {
+    add(`https://${m[1]}/api/file/${m[2]}?download`);
+  }
+
   return found;
+}
+
+async function resolveHubCloud(url, referer, signal) {
+  const results = [];
+  try {
+    const page1 = await fetchWithVddos(url, referer, signal);
+    const direct1 = extractDirectLinks(page1.html, page1.finalUrl);
+    if (direct1.length > 0) {
+      return direct1.map((u) => ({ url: u, referer: "" }));
+    }
+
+    // Step 1 -> Step 2: gamerxyt.com/hubcloud.php?... link nikalo
+    const nextMatch =
+      page1.html.match(/https?:\/\/[^"'\s<>]*hubcloud\.php\?[^"'\s<>]+/i) ||
+      page1.html.match(/id=["']download["'][^>]+href=["']([^"']+)["']/i) ||
+      page1.html.match(/href=["']([^"']+)["'][^>]+id=["']download["']/i);
+
+    if (!nextMatch) return results;
+
+    const step2Url = resolveUrl((nextMatch[1] || nextMatch[0]).replace(/&amp;/g, "&"), page1.finalUrl);
+    const page2 = await fetchWithVddos(step2Url, page1.finalUrl, signal);
+    const direct2 = extractDirectLinks(page2.html, page2.finalUrl);
+
+    for (const u of direct2) {
+      results.push({ url: u, referer: "" });
+    }
+  } catch (e) {}
+  return results;
+}
+
+function extractCandidates(html, currentUrl) {
+  const hrefMatches = [
+    ...String(html || "").matchAll(/<a[^>]+href=["'](https?:\/\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi),
+  ];
+
+  const primaryLinks = [];
+  const otherLinks = [];
+  const seen = new Set();
+
+  for (const m of hrefMatches) {
+    const href = m[1].replace(/&amp;/g, "&").trim();
+    const text = m[2].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+
+    if (
+      !href ||
+      seen.has(href) ||
+      href === currentUrl ||
+      /t\.me|telegram|whatsapp|instagram|facebook|youtube|twitter|login\.html|policy\.html|dmca\.html|contact\.html/i.test(href)
+    ) {
+      continue;
+    }
+
+    if (/filesdl|hubcloud/i.test(href)) {
+      seen.add(href);
+      primaryLinks.push({ href, label: text || (/hubcloud/i.test(href) ? "HubCloud" : "FilesDL") });
+    } else if (/linkmake\.in\/view\//i.test(href) || /drive|gdflix|filepress/i.test(href)) {
+      seen.add(href);
+      otherLinks.push({ href, label: text || "Mirror" });
+    }
+  }
+
+  return [...primaryLinks, ...otherLinks];
 }
 
 exports.getStream = async function ({ link, signal }) {
@@ -212,28 +227,14 @@ exports.getStream = async function ({ link, signal }) {
       signal
     );
 
-    const hrefMatches = [
-      ...linkmakeHtml.matchAll(/<a[^>]+href="(https?:\/\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/gi),
-    ];
-    const candidateLinks = [];
+    let candidateLinks = extractCandidates(linkmakeHtml, lmFinalUrl);
 
-    for (const m of hrefMatches) {
-      const href = m[1].replace(/&amp;/g, "&");
-      const text = m[2].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-      if (
-        href.includes("filesdl") ||
-        href.includes("drive") ||
-        href.includes("linkmake") ||
-        text.match(/480p|720p|1080p|2160p|4k|mb|gb|download/i)
-      ) {
-        if (
-          !href.includes("login.html") &&
-          !href.includes("policy.html") &&
-          !href.includes("dmca.html") &&
-          !href.includes("contact.html")
-        ) {
-          candidateLinks.push({ href, label: text || "Mirror" });
-        }
+    const hasPrimary = candidateLinks.some((c) => /filesdl|hubcloud/i.test(c.href));
+    if (!hasPrimary) {
+      const nestedLm = candidateLinks.find((c) => /linkmake\.in\/view\//i.test(c.href));
+      if (nestedLm) {
+        const nested = await fetchWithVddos(nestedLm.href, lmFinalUrl, signal);
+        candidateLinks = extractCandidates(nested.html, nested.finalUrl);
       }
     }
 
@@ -244,7 +245,7 @@ exports.getStream = async function ({ link, signal }) {
       seen.add(mediaUrl);
       const type = /\.m3u8(\?|$)/i.test(mediaUrl)
         ? "m3u8"
-        : /\.mkv(\?|$)/i.test(mediaUrl)
+        : /\.mkv(\?|$)/i.test(mediaUrl) || /pixeldrain/i.test(mediaUrl) || /r2\.cloudflarestorage/i.test(mediaUrl)
           ? "mkv"
           : "mp4";
       const h = { "User-Agent": UA };
@@ -253,16 +254,27 @@ exports.getStream = async function ({ link, signal }) {
       streams.push({ server, link: mediaUrl, type, quality, headers: h });
     };
 
-    for (const item of candidateLinks.slice(0, 6)) {
+    for (const item of candidateLinks.slice(0, 8)) {
       try {
+        const qMatch = item.label.match(/(2160p|4k|1080p|720p|480p|360p)/i);
+        const quality = qMatch ? qMatch[1] : "HD";
+        const label = `FilmyFly ${quality} - ${item.label.slice(0, 28)}`;
+
+        // HubCloud links (animation / dual-audio movies)
+        if (/hubcloud/i.test(item.href)) {
+          const hcStreams = await resolveHubCloud(item.href, lmFinalUrl, signal);
+          for (const s of hcStreams) {
+            const tag = /pixeldrain/i.test(s.url) ? "Pixeldrain" : "HubCloud R2";
+            pushStream(`${label} (${tag})`, s.url, quality, s.referer, "");
+          }
+          continue;
+        }
+
+        // FilesDL links
         let targetUrl = item.href;
         if (targetUrl.includes("filesdl") && !targetUrl.includes("?d=")) {
           targetUrl += (targetUrl.includes("?") ? "&" : "?") + "d=1";
         }
-
-        const qMatch = item.label.match(/(2160p|4k|1080p|720p|480p|360p)/i);
-        const quality = qMatch ? qMatch[1] : "HD";
-        const label = `FilmyFly ${quality} - ${item.label.slice(0, 28)}`;
 
         const page = await fetchWithVddos(targetUrl, lmFinalUrl, signal);
 
@@ -273,14 +285,7 @@ exports.getStream = async function ({ link, signal }) {
 
         const directUrls = extractDirectLinks(page.html, page.finalUrl);
         for (const u of directUrls) {
-          if (/z?download\.php/i.test(u)) {
-            const resolved = await resolveFinalMedia(u, page.finalUrl, page.cookie, signal);
-            if (resolved && resolved.url) {
-              pushStream(label, resolved.url, quality, resolved.referer, page.cookie);
-            }
-          } else {
-            pushStream(label, u, quality, page.finalUrl, page.cookie);
-          }
+          pushStream(label, u, quality, page.finalUrl, page.cookie);
         }
       } catch (e) {}
     }
