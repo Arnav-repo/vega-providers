@@ -116,13 +116,14 @@ async function fetchWithVddos(url, referer, signal) {
 function extractDirectLinks(html) {
   const found = [];
   const patterns = [
+    /https?:\/\/[^"'\s<>]*\/(?:z?download|dl|file)\.php\?[^"'\s<>]+/gi,
     /https?:\/\/[^"'\s<>]+\.(?:mp4|mkv|m3u8)(?:\?[^"'\s<>]*)?/gi,
     /https?:\/\/[^"'\s<>]*(?:googleusercontent\.com|workers\.dev|r2\.dev|cloudflarestorage\.com|pixeldrain\.com\/api\/file\/|fastdl|fsl\.)[^"'\s<>]*/gi,
   ];
 
   for (const re of patterns) {
     for (const m of String(html || "").matchAll(re)) {
-      const u = m[0].replace(/&amp;/g, "&").trim();
+      const u = m[0].replace(/&amp;/g, "&").replace(/^http:\/\//i, "https://").trim();
       if (!found.includes(u)) found.push(u);
     }
   }
