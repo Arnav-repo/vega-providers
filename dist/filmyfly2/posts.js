@@ -149,15 +149,16 @@ function parsePostsFromHtml(html) {
   const posts = [];
   const seen = new Set();
 
+  const isBadLink = (link) =>
+    !link ||
+    link === BASE_URL ||
+    link === `${BASE_URL}/` ||
+    /\/page-cat\/|\/site-\d+\.html|login\.html|policy\.html|dmca\.html|contact\.html|t\.me|telegram|whatsapp|javascript:|#$/i.test(link);
+
   const addPost = (rawLink, rawTitle, rawImg) => {
     const link = resolveUrl(rawLink, BASE_URL);
-    if (
-      !link ||
-      seen.has(link.toLowerCase()) ||
-      /\/page-cat\/|\/site-\d+\.html|login\.html|policy\.html|dmca\.html|contact\.html|javascript:/i.test(link)
-    ) {
-      return;
-    }
+    if (isBadLink(link) || seen.has(link.toLowerCase())) return;
+    if (!link.startsWith(BASE_URL)) return;
 
     const title = cleanTitle(rawTitle);
     if (!title || title.length < 2) return;
@@ -170,34 +171,31 @@ function parsePostsFromHtml(html) {
     });
   };
 
-  // Pattern 1: Standard FilmyFly card blocks (fl / A2 / movie-card / article)
-  const blockRegex = /<(?:div|article)[^>]+class="[^"]*(?:\bfl\b|\bA2\b|movie|post|card)[^"]*"[^>]*>([\s\S]*?)<\/(?:div|article)>/gi;
-  for (const m of String(html || "").matchAll(blockRegex)) {
-    const block = m[1];
-    const linkMatch = block.match(/<a[^>]+href=["']([^"']+\.html[^"']*|\/page-download\/[^"']+)["'][^>]*>/i);
-    if (!linkMatch) continue;
+  // Method 1: Koi bhi <a> jiske andar <img> ho (nested div se break nahi hoga)
+  const anchorWithImg = /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+  for (const m of String(html || "").matchAll(anchorWithImg)) {
+    const href = m[1];
+    const inner = m[2];
+    const imgMatch = inner.match(/<img\b[^>]+(?:data-src|src)=["']([^"']+)["']/i);
+    if (!imgMatch) continue;
 
-    const imgMatch =
-      block.match(/<img[^>]+(?:data-src|src)=["']([^"']+)["']/i);
-    const titleMatch =
-      block.match(/<a[^>]+title=["']([^"']+)["']/i) ||
-      block.match(/<img[^>]+alt=["']([^"']+)["']/i) ||
-      block.match(/<a[^>]+href=["'][^"']+["'][^>]*>([\s\S]*?)<\/a>/i);
+    const imgUrl = imgMatch[1];
+    if (/logo|icon|banner|telegram|facebook|twitter/i.test(imgUrl)) continue;
 
-    if (titleMatch) {
-      addPost(linkMatch[1], titleMatch[1], imgMatch ? imgMatch[1] : "");
-    }
+    const altMatch = inner.match(/\balt=["']([^"']+)["']/i);
+    const textContent = inner.replace(/<[^>]+>/g, " ").trim();
+    const rawTitle = textContent.length >= 2 ? textContent : altMatch ? altMatch[1] : "";
+
+    addPost(href, rawTitle, imgUrl);
   }
 
-  // Pattern 2: Fallback agar page-download links alag structure mein hon
+  // Method 2: Agar poster <img> aur title <a> alag-alag hon (FilmyFly table/list layout)
   if (posts.length === 0) {
-    const anchorRegex = /<a[^>]+href=["']([^"']*\/page-download\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
-    for (const m of String(html || "").matchAll(anchorRegex)) {
-      const inner = m[2];
-      const imgMatch = inner.match(/<img[^>]+(?:data-src|src)=["']([^"']+)["']/i);
-      const altMatch = inner.match(/alt=["']([^"']+)["']/i);
-      const rawTitle = inner.replace(/<[^>]+>/g, " ").trim() || (altMatch ? altMatch[1] : "");
-      addPost(m[1], rawTitle, imgMatch ? imgMatch[1] : "");
+    const pairRegex = /<img\b[^>]+(?:data-src|src)=["']([^"']+)["'][^>]*>[\s\S]{0,400}?<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+    for (const m of String(html || "").matchAll(pairRegex)) {
+      const imgUrl = m[1];
+      if (/logo|icon|banner|telegram/i.test(imgUrl)) continue;
+      addPost(m[2], m[3], imgUrl);
     }
   }
 
@@ -210,8 +208,6 @@ function buildPageUrl(filter, page) {
   if (!path.startsWith("http") && !path.startsWith("/")) path = "/" + path;
 
   if (p === 1) return resolveUrl(path, BASE_URL);
-
-  // FilmyFly pagination formats: /page-cat/4/Name.html?to-page=2 ya /site-1.html?to-page=2
   if (path === "/" || path === "/index.html") {
     return `${BASE_URL}/site-1.html?to-page=${p}`;
   }
@@ -235,7 +231,6 @@ async function runSearch({ searchQuery, query, page, signal }) {
       items = items.filter((x) => !p1Links.has(x.link.toLowerCase()));
     }
 
-    // Exact match ko upar lao
     const ql = q.toLowerCase();
     items.sort((a, b) => {
       const aStarts = a.title.toLowerCase().startsWith(ql) ? 0 : a.title.toLowerCase().includes(ql) ? 1 : 2;
@@ -273,4 +268,3 @@ exports.getPosts = async function (params) {
 
 exports.getSearchPosts = runSearch;
 exports.searchPosts = runSearch;
-      
