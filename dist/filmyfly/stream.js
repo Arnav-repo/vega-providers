@@ -77,16 +77,29 @@ function isMediaContentType(ct) {
   );
 }
 
+function resolveUrl(href, base) {
+  try {
+    return new URL(href, base).toString().replace(/^http:\/\//i, "https://");
+  } catch (e) {
+    return String(href || "").replace(/^http:\/\//i, "https://");
+  }
+}
+
 async function fetchWithVddos(url, referer, signal) {
   const headers = { "User-Agent": UA };
   if (referer) headers.Referer = referer;
 
   let currentUrl = String(url).replace(/^http:\/\//i, "https://");
 
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const res = await fetch(currentUrl, { headers, signal });
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const res = await fetch(currentUrl, {
+      headers,
+      signal,
+      credentials: "omit",
+      redirect: "follow",
+    });
     const ct = res.headers.get("content-type") || "";
-    const finalUrl = res.url || currentUrl;
+    const finalUrl = (res.url || currentUrl).replace(/^http:\/\//i, "https://");
 
     if (isMediaContentType(ct)) {
       return { html: "", finalUrl, isDirectMedia: true, cookie: headers.Cookie || "" };
@@ -103,7 +116,7 @@ async function fetchWithVddos(url, referer, signal) {
       const cookieVal = decryptAES128CBC(cMatch[1], aMatch[1], bMatch[1]);
       headers.Cookie = `${cookieNameMatch[1]}=${cookieVal}`;
       headers.Referer = finalUrl;
-      currentUrl = (redirMatch ? redirMatch[1] : finalUrl).replace(/^http:\/\//i, "https://");
+      currentUrl = resolveUrl(redirMatch ? redirMatch[1] : finalUrl, finalUrl);
       continue;
     }
 
@@ -113,18 +126,76 @@ async function fetchWithVddos(url, referer, signal) {
   return { html: "", finalUrl: currentUrl, isDirectMedia: false, cookie: headers.Cookie || "" };
 }
 
-function extractDirectLinks(html) {
+async function resolveFinalMedia(url, referer, cookie, signal) {
+  let current = url;
+  const headers = { "User-Agent": UA };
+  if (referer) headers.Referer = referer;
+  if (cookie) headers.Cookie = cookie;
+
+  for (let hop = 0; hop < 3; hop++) {
+    try {
+      const res = await fetch(current, {
+        headers,
+        signal,
+        credentials: "omit",
+        redirect: "manual",
+      });
+
+      const loc = res.headers.get("location");
+      if (loc && res.status >= 300 && res.status < 400) {
+        current = resolveUrl(loc, current);
+        // Googleusercontent ya direct CDN milte hi return kar do
+        if (/googleusercontent\.com|workers\.dev|r2\.dev|\.(mp4|mkv|m3u8)(\?|$)/i.test(current)) {
+          return { url: current, referer: "" };
+        }
+        continue;
+      }
+
+      const ct = res.headers.get("content-type") || "";
+      if (isMediaContentType(ct)) {
+        return { url: res.url || current, referer };
+      }
+
+      if (/text\/html/i.test(ct)) {
+        const html = await res.text();
+        const nextMatch =
+          html.match(/<meta[^>]+http-equiv=["']refresh["'][^>]+url=([^"'>\s]+)/i) ||
+          html.match(/window\.location(?:\.href)?\s*=\s*["']([^"']+)["']/i) ||
+          html.match(/https?:\/\/[^"'\s<>]*(?:googleusercontent\.com|workers\.dev|r2\.dev|cloudflarestorage\.com)[^"'\s<>]*/i) ||
+          html.match(/https?:\/\/[^"'\s<>]+\.(?:mp4|mkv|m3u8)(?:\?[^"'\s<>]*)?/i);
+
+        if (nextMatch) {
+          current = resolveUrl((nextMatch[1] || nextMatch[0]).replace(/&amp;/g, "&"), current);
+          continue;
+        }
+        return null;
+      }
+
+      return { url: current, referer };
+    } catch (e) {
+      return { url: current, referer };
+    }
+  }
+  return { url: current, referer };
+}
+
+function extractDirectLinks(html, baseUrl) {
   const found = [];
+  const add = (raw) => {
+    const u = resolveUrl(String(raw || "").replace(/&amp;/g, "&").trim(), baseUrl);
+    if (u && /^https:\/\//i.test(u) && !found.includes(u)) found.push(u);
+  };
+
   const patterns = [
     /https?:\/\/[^"'\s<>]*\/(?:z?download|dl|file)\.php\?[^"'\s<>]+/gi,
+    /["'](\/?(?:z?download|dl|file)\.php\?[^"'\s<>]+)["']/gi,
     /https?:\/\/[^"'\s<>]+\.(?:mp4|mkv|m3u8)(?:\?[^"'\s<>]*)?/gi,
-    /https?:\/\/[^"'\s<>]*(?:googleusercontent\.com|workers\.dev|r2\.dev|cloudflarestorage\.com|pixeldrain\.com\/api\/file\/|fastdl|fsl\.)[^"'\s<>]*/gi,
+    /https?:\/\/[^"'\s<>]*(?:googleusercontent\.com|workers\.dev|r2\.dev|cloudflarestorage\.com|pixeldrain\.com\/api\/file\/|fffast\.filesdl\.in|fastdl|fsl\.)[^"'\s<>]*/gi,
   ];
 
   for (const re of patterns) {
     for (const m of String(html || "").matchAll(re)) {
-      const u = m[0].replace(/&amp;/g, "&").replace(/^http:\/\//i, "https://").trim();
-      if (!found.includes(u)) found.push(u);
+      add(m[1] || m[0]);
     }
   }
   return found;
@@ -176,8 +247,9 @@ exports.getStream = async function ({ link, signal }) {
         : /\.mkv(\?|$)/i.test(mediaUrl)
           ? "mkv"
           : "mp4";
-      const h = { Referer: referer, "User-Agent": UA };
-      if (cookie) h.Cookie = cookie;
+      const h = { "User-Agent": UA };
+      if (referer) h.Referer = referer;
+      if (cookie && referer) h.Cookie = cookie;
       streams.push({ server, link: mediaUrl, type, quality, headers: h });
     };
 
@@ -199,9 +271,16 @@ exports.getStream = async function ({ link, signal }) {
           continue;
         }
 
-        const directUrls = extractDirectLinks(page.html);
+        const directUrls = extractDirectLinks(page.html, page.finalUrl);
         for (const u of directUrls) {
-          pushStream(label, u, quality, page.finalUrl, page.cookie);
+          if (/z?download\.php/i.test(u)) {
+            const resolved = await resolveFinalMedia(u, page.finalUrl, page.cookie, signal);
+            if (resolved && resolved.url) {
+              pushStream(label, resolved.url, quality, resolved.referer, page.cookie);
+            }
+          } else {
+            pushStream(label, u, quality, page.finalUrl, page.cookie);
+          }
         }
       } catch (e) {}
     }
