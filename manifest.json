@@ -1,18 +1,26 @@
 [
   {
-    "value": "filmyfly",
     "display_name": "FilmyFly",
+    "value": "filmyfly",
     "version": "1.25",
     "icon": "https://img.iwebp.store/images/afaa901b76bc48d57a346319423035dd384208.webp",
-    "type": "global",
-    "disabled": false
+    "disabled": false,
+    "type": "global"
   },
   {
-    "value": "xprimehub",
+    "display_name": "FilmyFly 2.0",
+    "value": "filmyfly2",
+    "version": "1.0.0",
+    "icon": "https://img.iwebp.store/images/afaa901b76bc48d57a346319423035dd384208.webp",
+    "disabled": false,
+    "type": "global"
+  },
+  {
     "display_name": "XPrimeHub",
+    "value": "xprimehub",
     "version": "1.0.0",
     "icon": "https://xprimehub.pics/wp-content/uploads/2026/04/cropped-icon-192x192.png",
-    "type": "movie",
-    "disabled": false
+    "disabled": false,
+    "type": "movie"
   }
 ]
