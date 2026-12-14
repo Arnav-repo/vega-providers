@@ -1,4 +1,5 @@
-const UA = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
+const UA =
+  "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
 
 const SBOX = [
   99,124,119,123,242,107,111,197,48,1,103,43,254,215,171,118,202,130,201,125,250,89,71,240,173,212,162,175,156,164,114,192,
@@ -70,11 +71,22 @@ function decryptAES128CBC(cipherHex, keyHex, ivHex) {
   return out.map((x) => (x < 16 ? "0" : "") + x.toString(16)).join("");
 }
 
+function isMediaContentType(ct) {
+  return /video\/|application\/octet-stream|application\/vnd\.apple\.mpegurl|application\/x-mpegurl/i.test(
+    String(ct || "")
+  );
+}
+
 async function fetchWithVddos(url, referer, signal) {
   const headers = { "User-Agent": UA };
   if (referer) headers.Referer = referer;
 
   let res = await fetch(url, { headers, signal });
+  let ct = res.headers.get("content-type") || "";
+  if (isMediaContentType(ct)) {
+    return { html: "", finalUrl: res.url || url, isDirectMedia: true, contentType: ct };
+  }
+
   let html = await res.text();
 
   const aMatch = html.match(/a=toNumbers\("([0-9a-f]+)"\)/i);
@@ -88,25 +100,49 @@ async function fetchWithVddos(url, referer, signal) {
     headers.Cookie = `${cookieNameMatch[1]}=${cookieVal}`;
     const nextUrl = redirMatch ? redirMatch[1] : url;
     res = await fetch(nextUrl, { headers, signal });
+    ct = res.headers.get("content-type") || "";
+    if (isMediaContentType(ct)) {
+      return { html: "", finalUrl: res.url || nextUrl, isDirectMedia: true, contentType: ct };
+    }
     html = await res.text();
   }
-  return { html, finalUrl: res.url || url };
+  return { html, finalUrl: res.url || url, isDirectMedia: false, contentType: ct };
+}
+
+function extractDirectLinks(html) {
+  const found = [];
+  const patterns = [
+    /https?:\/\/[^"'\s<>]+\.(?:mp4|mkv|m3u8)(?:\?[^"'\s<>]*)?/gi,
+    /https?:\/\/[^"'\s<>]*(?:googleusercontent\.com|workers\.dev|r2\.dev|cloudflarestorage\.com|pixeldrain\.com\/api\/file\/)[^"'\s<>]*/gi,
+  ];
+
+  for (const re of patterns) {
+    for (const m of String(html || "").matchAll(re)) {
+      const u = m[0].replace(/&amp;/g, "&").trim();
+      if (!found.includes(u)) found.push(u);
+    }
+  }
+  return found;
 }
 
 exports.getStream = async function ({ link, signal }) {
   try {
-    const [dlPageUrl, movieUrl] = link.split("|");
+    const [dlPageUrl, movieUrl] = String(link || "").split("|");
+    if (!dlPageUrl) return [];
+
     const { html: linkmakeHtml, finalUrl: lmFinalUrl } = await fetchWithVddos(
       dlPageUrl,
       movieUrl || "https://filmyfly.haus/",
       signal
     );
 
-    const hrefMatches = [...linkmakeHtml.matchAll(/<a[^>]+href="(https?:\/\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/gi)];
+    const hrefMatches = [
+      ...linkmakeHtml.matchAll(/<a[^>]+href="(https?:\/\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/gi),
+    ];
     const candidateLinks = [];
 
     for (const m of hrefMatches) {
-      const href = m[1];
+      const href = m[1].replace(/&amp;/g, "&");
       const text = m[2].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
       if (
         href.includes("filesdl") ||
@@ -114,45 +150,61 @@ exports.getStream = async function ({ link, signal }) {
         href.includes("linkmake") ||
         text.match(/480p|720p|1080p|2160p|4k|mb|gb|download/i)
       ) {
-        if (!href.includes("login.html") && !href.includes("policy.html") && !href.includes("dmca.html") && !href.includes("contact.html")) {
+        if (
+          !href.includes("login.html") &&
+          !href.includes("policy.html") &&
+          !href.includes("dmca.html") &&
+          !href.includes("contact.html")
+        ) {
           candidateLinks.push({ href, label: text || "Mirror" });
         }
       }
     }
 
     const streams = [];
+    const seen = new Set();
+    const pushStream = (server, mediaUrl, quality, referer) => {
+      if (!mediaUrl || seen.has(mediaUrl)) return;
+      seen.add(mediaUrl);
+      const type = /\.m3u8(\?|$)/i.test(mediaUrl)
+        ? "m3u8"
+        : /\.mkv(\?|$)/i.test(mediaUrl)
+          ? "mkv"
+          : "mp4";
+      streams.push({
+        server,
+        link: mediaUrl,
+        type,
+        quality,
+        headers: { Referer: referer, "User-Agent": UA },
+      });
+    };
+
     for (const item of candidateLinks.slice(0, 6)) {
-      let targetUrl = item.href;
-      if (targetUrl.includes("filesdl") && !targetUrl.includes("?d=1")) {
-        targetUrl += (targetUrl.includes("?") ? "&" : "?") + "d=1";
-      }
+      try {
+        let targetUrl = item.href;
+        if (targetUrl.includes("filesdl") && !targetUrl.includes("?d=1")) {
+          targetUrl += (targetUrl.includes("?") ? "&" : "?") + "d=1";
+        }
 
-      const { html: pageHtml, finalUrl } = await fetchWithVddos(targetUrl, lmFinalUrl, signal);
-      const directMatch =
-        pageHtml.match(/https?:\/\/[^"'\s<>]+\.(?:mp4|mkv|m3u8)[^"'\s<>]*/i) ||
-        pageHtml.match(/window\.location(?:\.href)?\s*=\s*["'](https?:\/\/[^"']+)["']/i);
+        const qMatch = item.label.match(/(2160p|4k|1080p|720p|480p|360p)/i);
+        const quality = qMatch ? qMatch[1] : "HD";
+        const label = `FilmyFly ${quality} - ${item.label.slice(0, 28)}`;
 
-      const qMatch = item.label.match(/(2160p|4k|1080p|720p|480p|360p)/i);
-      const quality = qMatch ? qMatch[1] : "HD";
+        const page = await fetchWithVddos(targetUrl, lmFinalUrl, signal);
 
-      if (directMatch) {
-        const mediaUrl = directMatch[1] || directMatch[0];
-        streams.push({
-          server: `FilmyFly ${quality} - ${item.label.slice(0, 28)}`,
-          link: mediaUrl,
-          type: mediaUrl.includes(".m3u8") ? "m3u8" : "mp4",
-          quality,
-          headers: { Referer: finalUrl, "User-Agent": UA },
-        });
-      } else if (finalUrl.includes("filesdl") || item.href.includes("filesdl")) {
-        streams.push({
-          server: `FilmyFly ${quality} (${item.label.slice(0, 25)})`,
-          link: finalUrl,
-          type: "mp4",
-          quality,
-          headers: { Referer: lmFinalUrl, "User-Agent": UA },
-        });
-      }
+        // Agar seedha video file mil gayi
+        if (page.isDirectMedia) {
+          pushStream(label, page.finalUrl, quality, lmFinalUrl);
+          continue;
+        }
+
+        // Page ke andar se direct video / CDN links nikalo
+        const directUrls = extractDirectLinks(page.html);
+        for (const u of directUrls) {
+          pushStream(label, u, quality, page.finalUrl);
+        }
+      } catch (e) {}
     }
 
     return streams;
