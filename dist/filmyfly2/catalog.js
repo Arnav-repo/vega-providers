@@ -1,10 +1,11 @@
 exports.catalog = [
-  { title: "Latest Releases", filter: "/" },
-  { title: "Bollywood Movies", filter: "/page-cat/4/Bollywood-Movies.html" },
-  { title: "South Hindi Dubbed", filter: "/page-cat/6/South-Indian-Hindi-Dubbed-Movies.html" },
-  { title: "Hollywood Dual Audio", filter: "/page-cat/2/Hollywood-Hindi-Dubbed-Movies.html" },
-  { title: "Animated & Anime", filter: "/page-cat/10/Animation-Movies.html" },
-  { title: "Web Series", filter: "/page-cat/14/Web-Series.html" },
+  { title: "Latest Movies", filter: "" },
+  { title: "Bollywood Hindi", filter: "/movie-category/1/Bollywood-Hindi-Movies.html" },
+  { title: "South Hindi Dubbed", filter: "/movie-category/21/South-Hindi-Dubbed-Movie.html" },
+  { title: "Hollywood Hindi", filter: "/movie-category/4/Hollywood-Hindi-Movies.html" },
+  { title: "Web Series", filter: "/movie-category/42/Web-Series.html" },
+  { title: "Animation Movies", filter: "/movie-category/73/Animation-Movies.html" },
+  { title: "Punjabi Movies", filter: "/movie-category/15/Punjabi-Movies.html" },
 ];
 
 exports.genres = [];
