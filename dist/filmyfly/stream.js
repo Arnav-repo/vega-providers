@@ -221,25 +221,8 @@ function extractCandidates(html, currentUrl) {
 
 exports.getStream = async function ({ link, signal }) {
   try {
-    const [dlPageUrl, movieUrl] = String(link || "").split("|");
-    if (!dlPageUrl) return [];
-
-    const { html: linkmakeHtml, finalUrl: lmFinalUrl } = await fetchWithVddos(
-      dlPageUrl,
-      movieUrl || "https://filmyfly.haus/",
-      signal
-    );
-
-    let candidateLinks = extractCandidates(linkmakeHtml, lmFinalUrl);
-
-    const hasPrimary = candidateLinks.some((c) => /filesdl|hubcloud/i.test(c.href));
-    if (!hasPrimary) {
-      const nestedLm = candidateLinks.find((c) => /linkmake\.in\/view\//i.test(c.href));
-      if (nestedLm) {
-        const nested = await fetchWithVddos(nestedLm.href, lmFinalUrl, signal);
-        candidateLinks = extractCandidates(nested.html, nested.finalUrl);
-      }
-    }
+    const [rawTarget, refererUrl, passedLabel] = String(link || "").split("|");
+    if (!rawTarget) return [];
 
     const streams = [];
     const seen = new Set();
@@ -257,37 +240,65 @@ exports.getStream = async function ({ link, signal }) {
       streams.push({ server, link: mediaUrl, type, quality, headers: h });
     };
 
+    const resolveSingleMirror = async (itemHref, itemLabel, ref) => {
+      const qMatch = String(itemLabel || "").match(/(2160p|4k|1080p|720p|480p|360p)/i);
+      const quality = qMatch ? qMatch[1] : "HD";
+      const baseLabel = itemLabel ? itemLabel.slice(0, 32) : `FilmyFly ${quality}`;
+
+      if (/hubcloud/i.test(itemHref)) {
+        const hcStreams = await resolveHubCloud(itemHref, ref, signal);
+        for (const s of hcStreams) {
+          const tag = /pixeldrain/i.test(s.url) ? "Pixeldrain" : "HubCloud R2";
+          pushStream(`${baseLabel} (${tag})`, s.url, quality, s.referer, "");
+        }
+        return;
+      }
+
+      let targetUrl = itemHref;
+      if (targetUrl.includes("filesdl") && !targetUrl.includes("?d=")) {
+        targetUrl += (targetUrl.includes("?") ? "&" : "?") + "d=1";
+      }
+
+      const page = await fetchWithVddos(targetUrl, ref, signal);
+
+      if (page.isDirectMedia) {
+        pushStream(baseLabel, page.finalUrl, quality, ref, page.cookie);
+        return;
+      }
+
+      const directUrls = extractDirectLinks(page.html, page.finalUrl);
+      for (const u of directUrls) {
+        pushStream(baseLabel, u, quality, page.finalUrl, page.cookie);
+      }
+    };
+
+    // Case 1: meta.js ne seedha ek quality mirror bheja hai (480p / 720p / 1080p)
+    if (!/linkmake\.in\/view\//i.test(rawTarget) && /filesdl|hubcloud|drive|gdflix|filepress/i.test(rawTarget)) {
+      await resolveSingleMirror(rawTarget, passedLabel || "FilmyFly", refererUrl || "https://linkmake.in/");
+      return streams;
+    }
+
+    // Case 2: Fallback agar linkmake URL aaya ho
+    const { html: linkmakeHtml, finalUrl: lmFinalUrl } = await fetchWithVddos(
+      rawTarget,
+      refererUrl || "https://filmyfly.haus/",
+      signal
+    );
+
+    let candidateLinks = extractCandidates(linkmakeHtml, lmFinalUrl);
+
+    const hasPrimary = candidateLinks.some((c) => /filesdl|hubcloud/i.test(c.href));
+    if (!hasPrimary) {
+      const nestedLm = candidateLinks.find((c) => /linkmake\.in\/view\//i.test(c.href));
+      if (nestedLm) {
+        const nested = await fetchWithVddos(nestedLm.href, lmFinalUrl, signal);
+        candidateLinks = extractCandidates(nested.html, nested.finalUrl);
+      }
+    }
+
     for (const item of candidateLinks.slice(0, 8)) {
       try {
-        const qMatch = item.label.match(/(2160p|4k|1080p|720p|480p|360p)/i);
-        const quality = qMatch ? qMatch[1] : "HD";
-        const label = `FilmyFly ${quality} - ${item.label.slice(0, 28)}`;
-
-        if (/hubcloud/i.test(item.href)) {
-          const hcStreams = await resolveHubCloud(item.href, lmFinalUrl, signal);
-          for (const s of hcStreams) {
-            const tag = /pixeldrain/i.test(s.url) ? "Pixeldrain" : "HubCloud R2";
-            pushStream(`${label} (${tag})`, s.url, quality, s.referer, "");
-          }
-          continue;
-        }
-
-        let targetUrl = item.href;
-        if (targetUrl.includes("filesdl") && !targetUrl.includes("?d=")) {
-          targetUrl += (targetUrl.includes("?") ? "&" : "?") + "d=1";
-        }
-
-        const page = await fetchWithVddos(targetUrl, lmFinalUrl, signal);
-
-        if (page.isDirectMedia) {
-          pushStream(label, page.finalUrl, quality, lmFinalUrl, page.cookie);
-          continue;
-        }
-
-        const directUrls = extractDirectLinks(page.html, page.finalUrl);
-        for (const u of directUrls) {
-          pushStream(label, u, quality, page.finalUrl, page.cookie);
-        }
+        await resolveSingleMirror(item.href, `FilmyFly ${item.label}`, lmFinalUrl);
       } catch (e) {}
     }
 
