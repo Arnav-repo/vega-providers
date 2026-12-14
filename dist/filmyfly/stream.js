@@ -81,39 +81,43 @@ async function fetchWithVddos(url, referer, signal) {
   const headers = { "User-Agent": UA };
   if (referer) headers.Referer = referer;
 
-  let res = await fetch(url, { headers, signal });
-  let ct = res.headers.get("content-type") || "";
-  if (isMediaContentType(ct)) {
-    return { html: "", finalUrl: res.url || url, isDirectMedia: true, contentType: ct };
-  }
+  let currentUrl = String(url).replace(/^http:\/\//i, "https://");
 
-  let html = await res.text();
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const res = await fetch(currentUrl, { headers, signal });
+    const ct = res.headers.get("content-type") || "";
+    const finalUrl = res.url || currentUrl;
 
-  const aMatch = html.match(/a=toNumbers\("([0-9a-f]+)"\)/i);
-  const bMatch = html.match(/b=toNumbers\("([0-9a-f]+)"\)/i);
-  const cMatch = html.match(/c=toNumbers\("([0-9a-f]+)"\)/i);
-  const cookieNameMatch = html.match(/document\.cookie="([^=]+)=/);
-  const redirMatch = html.match(/location\.href="([^"]+)"/);
-
-  if (aMatch && bMatch && cMatch && cookieNameMatch) {
-    const cookieVal = decryptAES128CBC(cMatch[1], aMatch[1], bMatch[1]);
-    headers.Cookie = `${cookieNameMatch[1]}=${cookieVal}`;
-    const nextUrl = redirMatch ? redirMatch[1] : url;
-    res = await fetch(nextUrl, { headers, signal });
-    ct = res.headers.get("content-type") || "";
     if (isMediaContentType(ct)) {
-      return { html: "", finalUrl: res.url || nextUrl, isDirectMedia: true, contentType: ct };
+      return { html: "", finalUrl, isDirectMedia: true, cookie: headers.Cookie || "" };
     }
-    html = await res.text();
+
+    const html = await res.text();
+    const aMatch = html.match(/a=toNumbers\("([0-9a-f]+)"\)/i);
+    const bMatch = html.match(/b=toNumbers\("([0-9a-f]+)"\)/i);
+    const cMatch = html.match(/c=toNumbers\("([0-9a-f]+)"\)/i);
+    const cookieNameMatch = html.match(/document\.cookie="([^=]+)=/);
+    const redirMatch = html.match(/location\.href="([^"]+)"/);
+
+    if (aMatch && bMatch && cMatch && cookieNameMatch) {
+      const cookieVal = decryptAES128CBC(cMatch[1], aMatch[1], bMatch[1]);
+      headers.Cookie = `${cookieNameMatch[1]}=${cookieVal}`;
+      headers.Referer = finalUrl;
+      currentUrl = (redirMatch ? redirMatch[1] : finalUrl).replace(/^http:\/\//i, "https://");
+      continue;
+    }
+
+    return { html, finalUrl, isDirectMedia: false, cookie: headers.Cookie || "" };
   }
-  return { html, finalUrl: res.url || url, isDirectMedia: false, contentType: ct };
+
+  return { html: "", finalUrl: currentUrl, isDirectMedia: false, cookie: headers.Cookie || "" };
 }
 
 function extractDirectLinks(html) {
   const found = [];
   const patterns = [
     /https?:\/\/[^"'\s<>]+\.(?:mp4|mkv|m3u8)(?:\?[^"'\s<>]*)?/gi,
-    /https?:\/\/[^"'\s<>]*(?:googleusercontent\.com|workers\.dev|r2\.dev|cloudflarestorage\.com|pixeldrain\.com\/api\/file\/)[^"'\s<>]*/gi,
+    /https?:\/\/[^"'\s<>]*(?:googleusercontent\.com|workers\.dev|r2\.dev|cloudflarestorage\.com|pixeldrain\.com\/api\/file\/|fastdl|fsl\.)[^"'\s<>]*/gi,
   ];
 
   for (const re of patterns) {
@@ -163,7 +167,7 @@ exports.getStream = async function ({ link, signal }) {
 
     const streams = [];
     const seen = new Set();
-    const pushStream = (server, mediaUrl, quality, referer) => {
+    const pushStream = (server, mediaUrl, quality, referer, cookie) => {
       if (!mediaUrl || seen.has(mediaUrl)) return;
       seen.add(mediaUrl);
       const type = /\.m3u8(\?|$)/i.test(mediaUrl)
@@ -171,19 +175,15 @@ exports.getStream = async function ({ link, signal }) {
         : /\.mkv(\?|$)/i.test(mediaUrl)
           ? "mkv"
           : "mp4";
-      streams.push({
-        server,
-        link: mediaUrl,
-        type,
-        quality,
-        headers: { Referer: referer, "User-Agent": UA },
-      });
+      const h = { Referer: referer, "User-Agent": UA };
+      if (cookie) h.Cookie = cookie;
+      streams.push({ server, link: mediaUrl, type, quality, headers: h });
     };
 
     for (const item of candidateLinks.slice(0, 6)) {
       try {
         let targetUrl = item.href;
-        if (targetUrl.includes("filesdl") && !targetUrl.includes("?d=1")) {
+        if (targetUrl.includes("filesdl") && !targetUrl.includes("?d=")) {
           targetUrl += (targetUrl.includes("?") ? "&" : "?") + "d=1";
         }
 
@@ -193,16 +193,14 @@ exports.getStream = async function ({ link, signal }) {
 
         const page = await fetchWithVddos(targetUrl, lmFinalUrl, signal);
 
-        // Agar seedha video file mil gayi
         if (page.isDirectMedia) {
-          pushStream(label, page.finalUrl, quality, lmFinalUrl);
+          pushStream(label, page.finalUrl, quality, lmFinalUrl, page.cookie);
           continue;
         }
 
-        // Page ke andar se direct video / CDN links nikalo
         const directUrls = extractDirectLinks(page.html);
         for (const u of directUrls) {
-          pushStream(label, u, quality, page.finalUrl);
+          pushStream(label, u, quality, page.finalUrl, page.cookie);
         }
       } catch (e) {}
     }
