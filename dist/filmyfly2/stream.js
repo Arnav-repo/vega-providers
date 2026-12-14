@@ -81,12 +81,6 @@ function isBlockedHost(url) {
   return /fffast\.filesdl\.in|zdownload\.php/i.test(String(url || ""));
 }
 
-function isTrustedCdn(url) {
-  return /r2\.cloudflarestorage\.com|r2\.dev|pixeldrain\.(?:dev|com)\/api\/file\/|googleusercontent\.com|workers\.dev|\.(?:mp4|mkv|m3u8)(\?|$)/i.test(
-    String(url || "")
-  );
-}
-
 function getProviderTag(url) {
   const u = String(url || "").toLowerCase();
   if (u.includes("r2.cloudflarestorage.com") || u.includes("r2.dev")) return "Cloudflare R2";
@@ -173,30 +167,6 @@ function extractDirectLinks(html, baseUrl) {
   return found;
 }
 
-// Anti-3003 shield: HTML error pages ko ExoPlayer tak jaane se roko
-async function verifyPlayable(url, headers, parentSignal) {
-  if (isBlockedHost(url)) return false;
-  if (isTrustedCdn(url)) return true;
-
-  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => { try { controller.abort(); } catch (e) {} }, 2000) : null;
-  try {
-    const res = await fetch(url, {
-      headers: { ...(headers || {}), Range: "bytes=0-1" },
-      signal: controller ? controller.signal : parentSignal,
-      credentials: "omit",
-    });
-    const ct = res.headers.get("content-type") || "";
-    if (controller) controller.abort();
-    return !/text\/html|application\/json/i.test(ct);
-  } catch (e) {
-    return true;
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
-}
-
-// Modular Resolver 1: HubCloud (R2 + Pixeldrain)
 async function resolveHubCloud(url, referer, signal) {
   const results = [];
   try {
@@ -224,7 +194,6 @@ async function resolveHubCloud(url, referer, signal) {
   return results;
 }
 
-// Modular Resolver 2: FilesDL
 async function resolveFilesDL(url, referer, signal) {
   const results = [];
   try {
@@ -247,7 +216,6 @@ async function resolveFilesDL(url, referer, signal) {
   return results;
 }
 
-// Modular Resolver 3: GDFlix / FilePress / Generic Mirror
 async function resolveGenericMirror(url, referer, signal) {
   const results = [];
   try {
@@ -300,7 +268,6 @@ function extractCandidates(html, currentUrl) {
   return [...primaryLinks, ...otherLinks];
 }
 
-// Live Internet Speed Test (256 KB micro-probe, max 1.8s)
 async function measureSpeedMbps(streams, parentSignal) {
   if (!streams || streams.length === 0) return 5;
   const probe = streams.find((s) => !/pixeldrain/i.test(s.link)) || streams[0];
@@ -317,7 +284,7 @@ async function measureSpeedMbps(streams, parentSignal) {
         try {
           controller.abort();
         } catch (e) {}
-      }, 1800)
+      }, 1500)
     : null;
 
   const t0 = Date.now();
@@ -390,22 +357,19 @@ exports.getStream = async function ({ link, signal }) {
     const streams = [];
     const seen = new Set();
 
-    const pushStream = async (itemLabel, mediaUrl, quality, referer, cookie) => {
+    const pushStream = (itemLabel, mediaUrl, quality, referer, cookie) => {
       if (!mediaUrl || seen.has(mediaUrl) || isBlockedHost(mediaUrl)) return;
       seen.add(mediaUrl);
-
-      const h = { "User-Agent": UA };
-      if (referer) h.Referer = referer;
-      if (cookie && referer) h.Cookie = cookie;
-
-      const playable = await verifyPlayable(mediaUrl, h, signal);
-      if (!playable) return;
 
       const type = /\.m3u8(\?|$)/i.test(mediaUrl)
         ? "m3u8"
         : /\.mkv(\?|$)/i.test(mediaUrl) || /pixeldrain/i.test(mediaUrl) || /r2\.cloudflarestorage/i.test(mediaUrl)
           ? "mkv"
           : "mp4";
+
+      const h = { "User-Agent": UA };
+      if (referer) h.Referer = referer;
+      if (cookie && referer) h.Cookie = cookie;
 
       const tag = getProviderTag(mediaUrl);
       const cleanName = String(itemLabel || quality || "HD").slice(0, 26).trim();
@@ -432,11 +396,10 @@ exports.getStream = async function ({ link, signal }) {
       }
 
       for (const s of resolved) {
-        await pushStream(itemLabel || quality, s.url, quality, s.referer, s.cookie);
+        pushStream(itemLabel || quality, s.url, quality, s.referer, s.cookie);
       }
     };
 
-    // Case 1: "Start watching" -> Live Speed-Based Auto
     if (first === "auto") {
       const refUrl = parts[1] || "https://filmyfly.haus/";
       const payload = parts.slice(2).join("|");
@@ -457,7 +420,7 @@ exports.getStream = async function ({ link, signal }) {
       }
 
       await Promise.all(
-        candidates.slice(0, 6).map(async (item) => {
+        candidates.slice(0, 5).map(async (item) => {
           try {
             await resolveSingleMirror(item.href, item.label, refUrl);
           } catch (e) {}
@@ -468,14 +431,12 @@ exports.getStream = async function ({ link, signal }) {
       return sortStreamsBySpeed(streams, speedMbps);
     }
 
-    // Case 2: Dropdown se specific quality select ki gayi ho
     const [rawTarget, refererUrl, passedLabel] = parts;
     if (!/linkmake\.in\/view\//i.test(rawTarget) && /filesdl|hubcloud|drive|gdflix|filepress/i.test(rawTarget)) {
       await resolveSingleMirror(rawTarget, passedLabel || "HD", refererUrl || "https://linkmake.in/");
       return streams;
     }
 
-    // Case 3: Direct linkmake URL fallback
     const { html: linkmakeHtml, finalUrl: lmFinalUrl } = await fetchWithVddos(
       rawTarget,
       refererUrl || "https://filmyfly.haus/",
@@ -493,7 +454,7 @@ exports.getStream = async function ({ link, signal }) {
     }
 
     await Promise.all(
-      candidateLinks.slice(0, 6).map(async (item) => {
+      candidateLinks.slice(0, 5).map(async (item) => {
         try {
           await resolveSingleMirror(item.href, item.label, lmFinalUrl);
         } catch (e) {}
@@ -506,4 +467,3 @@ exports.getStream = async function ({ link, signal }) {
     return [];
   }
 };
-             
