@@ -1,3 +1,10 @@
+const DOMAINS_URL =
+  "https://raw.githubusercontent.com/alokpriyanka9947-lgtm/vega-providers/main/domains.json";
+const DEFAULT_BASE = "https://filmyfly.free";
+
+let activeBase = DEFAULT_BASE;
+let lastDomainCheck = 0;
+
 const UA =
   "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
 
@@ -71,6 +78,49 @@ function decryptAES128CBC(cipherHex, keyHex, ivHex) {
   return out.map((x) => (x < 16 ? "0" : "") + x.toString(16)).join("");
 }
 
+async function resolveDynamicBase(parentSignal) {
+  if (Date.now() - lastDomainCheck < 120000) return activeBase;
+
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => { try { controller.abort(); } catch (e) {} }, 1500) : null;
+
+  try {
+    const bust = Math.floor(Date.now() / 60000);
+    const res = await fetch(`${DOMAINS_URL}?t=${bust}`, {
+      signal: controller ? controller.signal : parentSignal,
+      credentials: "omit",
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data && data.filmyfly) {
+        const clean = String(data.filmyfly)
+          .trim()
+          .replace(/^http:\/\//i, "https://")
+          .replace(/\/+$/, "");
+        if (/^https:\/\//i.test(clean)) {
+          activeBase = clean;
+          lastDomainCheck = Date.now();
+        }
+      }
+    }
+  } catch (e) {
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+  return activeBase;
+}
+
+function normalizeFilmyFlyUrl(rawUrl, currentBase) {
+  const full = resolveUrl(rawUrl, currentBase);
+  try {
+    const u = new URL(full);
+    if (/filmyfly\.[a-z]+/i.test(u.hostname)) {
+      return `${currentBase}${u.pathname}${u.search}`;
+    }
+  } catch (e) {}
+  return full;
+}
+
 function isMediaContentType(ct) {
   return /video\/|application\/octet-stream|application\/vnd\.apple\.mpegurl|application\/x-mpegurl/i.test(
     String(ct || "")
@@ -93,7 +143,7 @@ function getProviderTag(url) {
 
 function resolveUrl(href, base) {
   try {
-    return new URL(href, base).toString().replace(/^http:\/\//i, "https://");
+    return new URL(href, base || activeBase).toString().replace(/^http:\/\//i, "https://");
   } catch (e) {
     return String(href || "").replace(/^http:\/\//i, "https://");
   }
@@ -350,6 +400,7 @@ function sortStreamsBySpeed(streams, speedMbps) {
 
 exports.getStream = async function ({ link, signal }) {
   try {
+    const currentBase = await resolveDynamicBase(signal);
     const parts = String(link || "").split("|");
     const first = parts[0] || "";
     if (!first) return [];
@@ -401,7 +452,7 @@ exports.getStream = async function ({ link, signal }) {
     };
 
     if (first === "auto") {
-      const refUrl = parts[1] || "https://filmyfly.haus/";
+      const refUrl = normalizeFilmyFlyUrl(parts[1] || `${currentBase}/`, currentBase);
       const payload = parts.slice(2).join("|");
       let candidates = [];
 
@@ -432,14 +483,16 @@ exports.getStream = async function ({ link, signal }) {
     }
 
     const [rawTarget, refererUrl, passedLabel] = parts;
+    const normalizedRef = normalizeFilmyFlyUrl(refererUrl || "https://linkmake.in/", currentBase);
+
     if (!/linkmake\.in\/view\//i.test(rawTarget) && /filesdl|hubcloud|drive|gdflix|filepress/i.test(rawTarget)) {
-      await resolveSingleMirror(rawTarget, passedLabel || "HD", refererUrl || "https://linkmake.in/");
+      await resolveSingleMirror(rawTarget, passedLabel || "HD", normalizedRef);
       return streams;
     }
 
     const { html: linkmakeHtml, finalUrl: lmFinalUrl } = await fetchWithVddos(
       rawTarget,
-      refererUrl || "https://filmyfly.haus/",
+      normalizedRef,
       signal
     );
 
