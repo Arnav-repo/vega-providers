@@ -130,7 +130,13 @@ function normalizeFilmyFlyUrl(rawUrl, currentBase) {
 }
 
 function isMediaContentType(ct) {
-  return /video\/|application\/octet-stream|application\/vnd\.apple\.mpegurl|application\/x-mpegurl/i.test(
+  return /video\/|application\/octet-stream|application\/vnd\.apple\.mpegurl|application\/x-mpegurl|binary\/octet-stream/i.test(
+    String(ct || "")
+  );
+}
+
+function isBadContentType(ct) {
+  return /text\/html|text\/plain|application\/json|application\/xml|text\/xml|image\//i.test(
     String(ct || "")
   );
 }
@@ -147,7 +153,6 @@ function isStaticAsset(url) {
   );
 }
 
-// Sirf Online Watch (FSL, Pixeldrain, Cloudflare R2, aur direct video CDN) allow karo
 function isWatchServer(url) {
   return /r2\.cloudflarestorage\.com|r2\.dev|pub-[a-f0-9]+\.|pixeldrain\.(?:com|dev)\/api\/file\/|pixel\.hubcdn|hubcdn\.|gpdl|fsl[0-9a-z-]*\.|10gbps|workers\.dev|googleusercontent\.com|storage\.googleapis\.com|b-cdn\.net|\.(?:mp4|mkv|m3u8)(\?|$)/i.test(
     String(url || "")
@@ -158,8 +163,8 @@ function getProviderTag(url) {
   const u = String(url || "").toLowerCase();
   if (u.includes("pixeldrain") || u.includes("pixel.")) return "Pixeldrain";
   if (u.includes("r2.cloudflarestorage.com") || u.includes("r2.dev") || u.includes("pub-")) return "FSL · R2";
+  if (u.includes("googleusercontent.com") || u.includes("googleapis.com")) return "10Gbps CDN";
   if (u.includes("hubcdn") || u.includes("gpdl") || u.includes("fsl") || u.includes("10gbps")) return "FSL";
-  if (u.includes("googleusercontent.com") || u.includes("googleapis.com")) return "Google CDN";
   if (u.includes("workers.dev")) return "Fast Worker";
   if (u.includes(".m3u8")) return "HLS";
   return "FSL";
@@ -167,10 +172,19 @@ function getProviderTag(url) {
 
 function getServerPriority(url) {
   const u = String(url || "").toLowerCase();
-  if (u.includes("r2.cloudflarestorage.com") || u.includes("r2.dev") || u.includes("pub-")) return 0; // Best: R2/FSL
-  if (u.includes("hubcdn") || u.includes("fsl") || u.includes("gpdl") || u.includes("10gbps")) return 0.1; // Fast FSL
-  if (u.includes("pixeldrain") || u.includes("pixel.")) return 0.25; // Backup: Pixeldrain
-  return 0.4;
+  if (u.includes("r2.cloudflarestorage.com") || u.includes("r2.dev") || u.includes("pub-")) return 0;
+  if (u.includes("googleusercontent.com") || u.includes("googleapis.com")) return 0.05;
+  if (u.includes("hubcdn") || u.includes("fsl") || u.includes("gpdl") || u.includes("10gbps")) return 0.1;
+  if (u.includes("pixeldrain") || u.includes("pixel.")) return 0.2;
+  return 0.35;
+}
+
+function detectStreamType(mediaUrl) {
+  if (/\.m3u8(\?|$)/i.test(mediaUrl)) return "m3u8";
+  if (/\.mkv(\?|$)/i.test(mediaUrl) || /pixeldrain|r2\.cloudflarestorage|r2\.dev|hubcdn|gpdl|fsl/i.test(mediaUrl)) {
+    return "mkv";
+  }
+  return "mp4";
 }
 
 async function fetchWithVddos(url, referer, signal) {
@@ -249,7 +263,6 @@ function extractDirectLinks(html, baseUrl) {
   return found;
 }
 
-// HubCloud Step-2: sirf FSL, R2, 10Gbps, aur Pixeldrain buttons nikalo (faltu download buttons skip)
 function extractHubCloudWatchButtons(html, baseUrl) {
   const found = [];
   const anchorRegex = /<a\b([^>]*)href=["'](https?:\/\/[^"']+)["']([^>]*)>([\s\S]*?)<\/a>/gi;
@@ -269,7 +282,7 @@ function extractHubCloudWatchButtons(html, baseUrl) {
     }
 
     const isFslOrPixel =
-      /\b(fsl|10gbps|pixel|r2|fast\s*server|cloud\s*server|stream|watch)\b/i.test(text) ||
+      /\b(fsl|fslv2|10gbps|pixel|r2|fast\s*server|download\s*file)\b/i.test(text) ||
       isWatchServer(href);
 
     if (isFslOrPixel) {
@@ -319,13 +332,12 @@ async function resolveHubCloud(url, referer, signal) {
       return results;
     }
 
-    for (const u of extractDirectLinks(page2.html, page2.finalUrl)) addRes(u);
     for (const u of extractHubCloudWatchButtons(page2.html, page2.finalUrl)) addRes(u);
+    for (const u of extractDirectLinks(page2.html, page2.finalUrl)) addRes(u);
   } catch (e) {}
   return results;
 }
 
-// FilesDL se koi direct download (?d=1) nahi — sirf andar ke HubCloud / FSL / Pixeldrain links nikalo
 async function resolveFilesDL(url, referer, signal) {
   const results = [];
   const seen = new Set();
@@ -340,12 +352,10 @@ async function resolveFilesDL(url, referer, signal) {
     const cleanUrl = url.replace(/([?&])d=1(&|$)/i, "$1").replace(/[?&]$/, "");
     const page = await fetchWithVddos(cleanUrl, referer, signal);
 
-    // 1. Direct FSL / Pixeldrain / R2 links agar page par seedha hon
     for (const u of extractDirectLinks(page.html, page.finalUrl)) {
       addRes(u, page.finalUrl, page.cookie);
     }
 
-    // 2. Andar chhupe HubCloud links ko resolve karke FSL + Pixeldrain nikalo
     const nestedHub = [];
     for (const m of String(page.html || "").matchAll(/https?:\/\/[^"'\s<>]*hubcloud[^"'\s<>]*/gi)) {
       const h = m[0].replace(/&amp;/g, "&").trim();
@@ -356,7 +366,6 @@ async function resolveFilesDL(url, referer, signal) {
       for (const s of hcStreams) addRes(s.url, s.referer, s.cookie);
     }
 
-    // 3. Sirf FSL / Pixeldrain / Watch buttons check karo (pure download buttons ignore)
     if (results.length === 0) {
       const anchorRegex = /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
       const watchBtns = [];
@@ -411,6 +420,151 @@ async function resolveGenericMirror(url, referer, signal) {
     }
   } catch (e) {}
   return results;
+}
+
+// Live Server Probe: dead (403/404/500) aur HTML pages ko drop karta hai, redirects ko resolve karta hai
+async function probeSingleStream(stream, parentSignal, depth) {
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const onParentAbort = () => controller && controller.abort();
+  if (parentSignal && controller) {
+    if (parentSignal.aborted) return { status: "unknown", stream, ttfb: 9999 };
+    parentSignal.addEventListener("abort", onParentAbort, { once: true });
+  }
+
+  const timer = controller
+    ? setTimeout(() => {
+        try {
+          controller.abort();
+        } catch (e) {}
+      }, 2600)
+    : null;
+
+  const t0 = Date.now();
+  try {
+    const res = await fetch(stream.link, {
+      method: "GET",
+      headers: { ...(stream.headers || {}), Range: "bytes=0-1" },
+      signal: controller ? controller.signal : parentSignal,
+      credentials: "omit",
+      redirect: "follow",
+    });
+
+    const ttfb = Date.now() - t0;
+    const status = res.status;
+    const ct = (res.headers.get("content-type") || "").toLowerCase();
+    const finalUrl = (res.url || stream.link).replace(/^http:\/\//i, "https://");
+
+    const closeBody = () => {
+      if (res.body && typeof res.body.cancel === "function") {
+        try { res.body.cancel(); } catch (e) {}
+      }
+      if (controller) {
+        try { controller.abort(); } catch (e) {}
+      }
+    };
+
+    if (isBlockedHost(finalUrl) || isStaticAsset(finalUrl)) {
+      closeBody();
+      return { status: "dead" };
+    }
+
+    // Confirmed dead HTTP codes
+    if (status === 400 || status === 401 || status === 403 || status === 404 || status === 410 || status === 429 || status >= 500) {
+      closeBody();
+      return { status: "dead" };
+    }
+
+    // HTML redirector (jaise 10Gbps / gpdl / hubcdn) ko 1 hop follow karke rescue karo, warna drop
+    if (isBadContentType(ct)) {
+      if (depth === 0 && /text\/html/i.test(ct) && /hubcdn|gpdl|10gbps|fsl|workers\.dev/i.test(finalUrl)) {
+        try {
+          const html = await res.text();
+          const redir =
+            html.match(/<meta[^>]+http-equiv=["']refresh["'][^>]+content=["'][^"']*url=([^"';\s>]+)/i) ||
+            html.match(/window\.location(?:\.href)?\s*=\s*["'](https?:\/\/[^"']+)["']/i) ||
+            html.match(/id=["']vd["'][^>]+href=["'](https?:\/\/[^"']+)["']/i) ||
+            html.match(/href=["'](https?:\/\/[^"']+(?:\.(?:mp4|mkv|m3u8)|r2\.|googleusercontent\.com|pixeldrain\.(?:dev|com)\/api\/file\/)[^"']*)["']/i);
+
+          if (redir && redir[1]) {
+            const nextUrl = resolveUrl(redir[1].replace(/&amp;/g, "&"), finalUrl);
+            if (nextUrl && nextUrl !== finalUrl && !isBlockedHost(nextUrl)) {
+              const updated = {
+                ...stream,
+                link: nextUrl,
+                type: detectStreamType(nextUrl),
+                server: `${stream._baseName || stream.quality || "HD"} · ${getProviderTag(nextUrl)}`,
+              };
+              return await probeSingleStream(updated, parentSignal, 1);
+            }
+          }
+        } catch (e) {}
+      }
+      closeBody();
+      return { status: "dead" };
+    }
+
+    // Working playable video stream
+    closeBody();
+    if (status === 200 || status === 206) {
+      const updated = {
+        ...stream,
+        link: finalUrl,
+        type: detectStreamType(finalUrl),
+        server: `${stream._baseName || stream.quality || "HD"} · ${getProviderTag(finalUrl)}`,
+      };
+      return { status: "alive", stream: updated, ttfb };
+    }
+
+    return { status: "unknown", stream, ttfb };
+  } catch (e) {
+    return { status: "unknown", stream, ttfb: 9999 };
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (parentSignal && controller) {
+      parentSignal.removeEventListener("abort", onParentAbort);
+    }
+  }
+}
+
+async function filterWorkingStreams(streams, parentSignal) {
+  if (!streams || streams.length === 0) return [];
+
+  const toTest = streams.slice(0, 8);
+  const results = await Promise.all(
+    toTest.map((s) => probeSingleStream(s, parentSignal, 0))
+  );
+
+  const alive = [];
+  const unknown = [];
+  const seenFinal = new Set();
+
+  for (const r of results) {
+    if (r.status === "alive" && r.stream && !seenFinal.has(r.stream.link)) {
+      seenFinal.add(r.stream.link);
+      alive.push({ stream: r.stream, ttfb: r.ttfb });
+    } else if (r.status === "unknown" && r.stream && !seenFinal.has(r.stream.link)) {
+      unknown.push(r.stream);
+    }
+  }
+
+  // Working links mil gaye toh sirf wahi dikhao (fastest latency sabse upar)
+  if (alive.length > 0) {
+    alive.sort((a, b) => {
+      const pDiff = getServerPriority(a.stream.link) - getServerPriority(b.stream.link);
+      if (Math.abs(a.ttfb - b.ttfb) > 350) return a.ttfb - b.ttfb;
+      return pDiff !== 0 ? pDiff : a.ttfb - b.ttfb;
+    });
+    return alive.map((x) => {
+      const { _baseName, ...clean } = x.stream;
+      return clean;
+    });
+  }
+
+  // Fallback: agar sab timeout ho gaye (slow network), toh sirf non-dead links rakho
+  return unknown.map((s) => {
+    const { _baseName, ...clean } = s;
+    return clean;
+  });
 }
 
 function extractCandidates(html, currentUrl) {
@@ -542,12 +696,6 @@ exports.getStream = async function ({ link, signal }) {
       if (!mediaUrl || seen.has(mediaUrl) || isBlockedHost(mediaUrl) || isStaticAsset(mediaUrl)) return;
       seen.add(mediaUrl);
 
-      const type = /\.m3u8(\?|$)/i.test(mediaUrl)
-        ? "m3u8"
-        : /\.mkv(\?|$)/i.test(mediaUrl) || /pixeldrain|r2\.cloudflarestorage|hubcdn|gpdl|fsl/i.test(mediaUrl)
-          ? "mkv"
-          : "mp4";
-
       const h = { "User-Agent": UA };
       if (referer) h.Referer = referer;
       if (cookie && referer) h.Cookie = cookie;
@@ -555,9 +703,10 @@ exports.getStream = async function ({ link, signal }) {
       const tag = getProviderTag(mediaUrl);
       const cleanName = String(itemLabel || quality || "HD").slice(0, 24).trim();
       streams.push({
+        _baseName: cleanName,
         server: `${cleanName} · ${tag}`,
         link: mediaUrl,
-        type,
+        type: detectStreamType(mediaUrl),
         quality,
         headers: h,
       });
@@ -608,8 +757,9 @@ exports.getStream = async function ({ link, signal }) {
         })
       );
 
-      const speedMbps = await measureSpeedMbps(streams, signal);
-      return sortStreamsBySpeed(streams, speedMbps, true);
+      const working = await filterWorkingStreams(streams, signal);
+      const speedMbps = await measureSpeedMbps(working, signal);
+      return sortStreamsBySpeed(working, speedMbps, true);
     }
 
     const [rawTarget, refererUrl, passedLabel] = parts;
@@ -617,8 +767,7 @@ exports.getStream = async function ({ link, signal }) {
 
     if (!/linkmake\.in\/view\//i.test(rawTarget) && /filesdl|hubcloud|drive|gdflix|filepress|vcloud/i.test(rawTarget)) {
       await resolveSingleMirror(rawTarget, passedLabel || "HD", normalizedRef);
-      streams.sort((a, b) => getServerPriority(a.link) - getServerPriority(b.link));
-      return streams;
+      return await filterWorkingStreams(streams, signal);
     }
 
     const { html: linkmakeHtml, finalUrl: lmFinalUrl } = await fetchWithVddos(
@@ -645,8 +794,9 @@ exports.getStream = async function ({ link, signal }) {
       })
     );
 
-    const speedMbps = await measureSpeedMbps(streams, signal);
-    return sortStreamsBySpeed(streams, speedMbps, true);
+    const working = await filterWorkingStreams(streams, signal);
+    const speedMbps = await measureSpeedMbps(working, signal);
+    return sortStreamsBySpeed(working, speedMbps, true);
   } catch (e) {
     return [];
   }
