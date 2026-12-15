@@ -1,4 +1,11 @@
-const BASE_URL = "https://filmyfly.haus";
+const DOMAINS_URL =
+  "https://raw.githubusercontent.com/alokpriyanka9947-lgtm/vega-providers/main/domains.json";
+const DEFAULT_MIRRORS = ["https://filmyfly.free", "https://filmyfly.haus"];
+
+let activeBase = DEFAULT_MIRRORS[0];
+let cachedMirrors = [...DEFAULT_MIRRORS];
+let lastDomainCheck = 0;
+
 const UA =
   "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
 
@@ -72,11 +79,70 @@ function decryptAES128CBC(cipherHex, keyHex, ivHex) {
   return out.map((x) => (x < 16 ? "0" : "") + x.toString(16)).join("");
 }
 
+function cleanBase(u) {
+  return String(u || "")
+    .trim()
+    .replace(/^http:\/\//i, "https://")
+    .replace(/\/+$/, "");
+}
+
+async function resolveDynamicMirrors(parentSignal) {
+  if (Date.now() - lastDomainCheck < 120000 && cachedMirrors.length > 0) {
+    return [activeBase, ...cachedMirrors.filter((m) => m !== activeBase)];
+  }
+
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => { try { controller.abort(); } catch (e) {} }, 1500) : null;
+
+  try {
+    const bust = Math.floor(Date.now() / 60000);
+    const res = await fetch(`${DOMAINS_URL}?t=${bust}`, {
+      signal: controller ? controller.signal : parentSignal,
+      credentials: "omit",
+    });
+    if (res.ok) {
+      const data = await res.json();
+      const list = [];
+      if (data && data.filmyfly) {
+        const primary = cleanBase(data.filmyfly);
+        if (/^https:\/\//i.test(primary)) {
+          list.push(primary);
+          activeBase = primary;
+        }
+      }
+      if (data && Array.isArray(data.filmyfly_mirrors)) {
+        for (const m of data.filmyfly_mirrors) {
+          const cm = cleanBase(m);
+          if (/^https:\/\//i.test(cm) && !list.includes(cm)) list.push(cm);
+        }
+      }
+      for (const d of DEFAULT_MIRRORS) {
+        if (!list.includes(d)) list.push(d);
+      }
+      cachedMirrors = list;
+      lastDomainCheck = Date.now();
+    }
+  } catch (e) {
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+
+  return [activeBase, ...cachedMirrors.filter((m) => m !== activeBase)];
+}
+
 function resolveUrl(href, base) {
   try {
-    return new URL(href, base || BASE_URL).toString().replace(/^http:\/\//i, "https://");
+    return new URL(href, base || activeBase).toString().replace(/^http:\/\//i, "https://");
   } catch (e) {
     return String(href || "").replace(/^http:\/\//i, "https://");
+  }
+}
+
+function getOrigin(url) {
+  try {
+    return new URL(url).origin.replace(/^http:\/\//i, "https://");
+  } catch (e) {
+    return activeBase;
   }
 }
 
@@ -91,9 +157,9 @@ function decodeHtml(str) {
     .trim();
 }
 
-function cleanPosterUrl(rawUrl) {
+function cleanPosterUrl(rawUrl, base) {
   if (!rawUrl) return "";
-  let url = resolveUrl(rawUrl.trim(), BASE_URL);
+  let url = resolveUrl(rawUrl.trim(), base || activeBase);
   const proxyMatch = url.match(/webp\.iwebp\.store\/[^/]+\/[^/]+-(img\.iwebp\.store\/.+)/i);
   if (proxyMatch) {
     url = "https://" + proxyMatch[1].split("?")[0];
@@ -111,9 +177,10 @@ function cleanTitle(raw) {
     .trim();
 }
 
-async function fetchHtml(url, signal) {
-  const headers = { "User-Agent": UA, Referer: `${BASE_URL}/` };
-  let currentUrl = resolveUrl(url, BASE_URL);
+async function fetchSingleMirror(targetUrl, signal) {
+  const origin = getOrigin(targetUrl);
+  const headers = { "User-Agent": UA, Referer: `${origin}/` };
+  let currentUrl = targetUrl;
 
   for (let attempt = 0; attempt < 3; attempt++) {
     const res = await fetch(currentUrl, {
@@ -122,7 +189,7 @@ async function fetchHtml(url, signal) {
       credentials: "omit",
       redirect: "follow",
     });
-    if (!res.ok) return "";
+
     const finalUrl = (res.url || currentUrl).replace(/^http:\/\//i, "https://");
     const html = await res.text();
 
@@ -140,25 +207,52 @@ async function fetchHtml(url, signal) {
       continue;
     }
 
-    return html;
+    if (!res.ok || !html) return null;
+
+    const finalOrigin = getOrigin(finalUrl);
+    if (finalOrigin && /^https:\/\//i.test(finalOrigin)) {
+      activeBase = finalOrigin;
+    }
+    return { html, baseUrl: activeBase };
   }
-  return "";
+  return null;
 }
 
-function parsePostsFromHtml(html) {
+async function fetchHtml(pathOrUrl, signal) {
+  let relPath = String(pathOrUrl || "/").trim();
+  if (/^https?:\/\//i.test(relPath)) {
+    try {
+      const u = new URL(relPath);
+      relPath = u.pathname + u.search;
+    } catch (e) {}
+  }
+  if (!relPath.startsWith("/")) relPath = "/" + relPath;
+
+  const candidates = await resolveDynamicMirrors(signal);
+  for (const base of candidates) {
+    try {
+      const result = await fetchSingleMirror(`${base}${relPath}`, signal);
+      if (result && result.html) return result;
+    } catch (e) {}
+  }
+  return { html: "", baseUrl: activeBase };
+}
+
+function parsePostsFromHtml(html, baseUrl) {
   const posts = [];
   const seen = new Set();
+  const baseOrigin = getOrigin(baseUrl);
 
   const isBadLink = (link) =>
     !link ||
-    link === BASE_URL ||
-    link === `${BASE_URL}/` ||
+    link === baseOrigin ||
+    link === `${baseOrigin}/` ||
     /\/page-cat\/|\/site-\d+\.html|login\.html|policy\.html|dmca\.html|contact\.html|t\.me|telegram|whatsapp|javascript:|#$/i.test(link);
 
   const addPost = (rawLink, rawTitle, rawImg) => {
-    const link = resolveUrl(rawLink, BASE_URL);
+    const link = resolveUrl(rawLink, baseOrigin);
     if (isBadLink(link) || seen.has(link.toLowerCase())) return;
-    if (!link.startsWith(BASE_URL)) return;
+    if (!link.startsWith(baseOrigin) && !/filmyfly\.[a-z]+/i.test(link)) return;
 
     const title = cleanTitle(rawTitle);
     if (!title || title.length < 2) return;
@@ -167,11 +261,10 @@ function parsePostsFromHtml(html) {
     posts.push({
       title,
       link,
-      image: cleanPosterUrl(rawImg),
+      image: cleanPosterUrl(rawImg, baseOrigin),
     });
   };
 
-  // Method 1: Koi bhi <a> jiske andar <img> ho (nested div se break nahi hoga)
   const anchorWithImg = /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
   for (const m of String(html || "").matchAll(anchorWithImg)) {
     const href = m[1];
@@ -189,7 +282,6 @@ function parsePostsFromHtml(html) {
     addPost(href, rawTitle, imgUrl);
   }
 
-  // Method 2: Agar poster <img> aur title <a> alag-alag hon (FilmyFly table/list layout)
   if (posts.length === 0) {
     const pairRegex = /<img\b[^>]+(?:data-src|src)=["']([^"']+)["'][^>]*>[\s\S]{0,400}?<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
     for (const m of String(html || "").matchAll(pairRegex)) {
@@ -202,17 +294,23 @@ function parsePostsFromHtml(html) {
   return posts;
 }
 
-function buildPageUrl(filter, page) {
+function buildPagePath(filter, page) {
   const p = Math.max(1, parseInt(page, 10) || 1);
   let path = String(filter || "/").trim();
-  if (!path.startsWith("http") && !path.startsWith("/")) path = "/" + path;
+  if (/^https?:\/\//i.test(path)) {
+    try {
+      const u = new URL(path);
+      path = u.pathname + u.search;
+    } catch (e) {}
+  }
+  if (!path.startsWith("/")) path = "/" + path;
 
-  if (p === 1) return resolveUrl(path, BASE_URL);
+  if (p === 1) return path;
   if (path === "/" || path === "/index.html") {
-    return `${BASE_URL}/site-1.html?to-page=${p}`;
+    return `/site-1.html?to-page=${p}`;
   }
   const sep = path.includes("?") ? "&" : "?";
-  return resolveUrl(`${path}${sep}to-page=${p}`, BASE_URL);
+  return `${path}${sep}to-page=${p}`;
 }
 
 async function runSearch({ searchQuery, query, page, signal }) {
@@ -221,13 +319,13 @@ async function runSearch({ searchQuery, query, page, signal }) {
   const p = Math.max(1, parseInt(page, 10) || 1);
 
   try {
-    const searchUrl = `${BASE_URL}/site-1.html?to-search=${encodeURIComponent(q)}&to-page=${p}`;
-    const html = await fetchHtml(searchUrl, signal);
-    let items = parsePostsFromHtml(html);
+    const searchPath = `/site-1.html?to-search=${encodeURIComponent(q)}&to-page=${p}`;
+    const { html, baseUrl } = await fetchHtml(searchPath, signal);
+    let items = parsePostsFromHtml(html, baseUrl);
 
     if (p > 1 && items.length > 0) {
-      const p1Html = await fetchHtml(`${BASE_URL}/site-1.html?to-search=${encodeURIComponent(q)}`, signal);
-      const p1Links = new Set(parsePostsFromHtml(p1Html).map((x) => x.link.toLowerCase()));
+      const p1 = await fetchHtml(`/site-1.html?to-search=${encodeURIComponent(q)}`, signal);
+      const p1Links = new Set(parsePostsFromHtml(p1.html, p1.baseUrl).map((x) => x.link.toLowerCase()));
       items = items.filter((x) => !p1Links.has(x.link.toLowerCase()));
     }
 
@@ -250,13 +348,12 @@ exports.getPosts = async function (params) {
 
   try {
     const p = Math.max(1, parseInt(page, 10) || 1);
-    const url = buildPageUrl(filter, p);
-    const html = await fetchHtml(url, signal);
-    let items = parsePostsFromHtml(html);
+    const { html, baseUrl } = await fetchHtml(buildPagePath(filter, p), signal);
+    let items = parsePostsFromHtml(html, baseUrl);
 
     if (p > 1 && items.length > 0) {
-      const p1Html = await fetchHtml(buildPageUrl(filter, 1), signal);
-      const p1Links = new Set(parsePostsFromHtml(p1Html).map((x) => x.link.toLowerCase()));
+      const p1 = await fetchHtml(buildPagePath(filter, 1), signal);
+      const p1Links = new Set(parsePostsFromHtml(p1.html, p1.baseUrl).map((x) => x.link.toLowerCase()));
       items = items.filter((x) => !p1Links.has(x.link.toLowerCase()));
     }
 
