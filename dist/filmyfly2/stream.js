@@ -110,6 +110,14 @@ async function resolveDynamicBase(parentSignal) {
   return activeBase;
 }
 
+function resolveUrl(href, base) {
+  try {
+    return new URL(href, base || activeBase).toString().replace(/^http:\/\//i, "https://");
+  } catch (e) {
+    return String(href || "").replace(/^http:\/\//i, "https://");
+  }
+}
+
 function normalizeFilmyFlyUrl(rawUrl, currentBase) {
   const full = resolveUrl(rawUrl, currentBase);
   try {
@@ -128,25 +136,26 @@ function isMediaContentType(ct) {
 }
 
 function isBlockedHost(url) {
-  return /fffast\.filesdl\.in|zdownload\.php/i.test(String(url || ""));
+  return /fffast\.filesdl\.in|zdownload\.php|t\.me|telegram|whatsapp|instagram|facebook|youtube|twitter|google-analytics|googletagmanager|cloudflareinsights|fonts\.googleapis|cdn\.jsdelivr|cdnjs\.cloudflare/i.test(
+    String(url || "")
+  );
+}
+
+function isStaticAsset(url) {
+  return /\.(?:css|js|png|jpe?g|gif|webp|svg|ico|woff2?|ttf|eot|json|xml)(\?|$)/i.test(
+    String(url || "")
+  );
 }
 
 function getProviderTag(url) {
   const u = String(url || "").toLowerCase();
   if (u.includes("r2.cloudflarestorage.com") || u.includes("r2.dev")) return "Cloudflare R2";
-  if (u.includes("pixeldrain")) return "Pixeldrain";
-  if (u.includes("googleusercontent.com")) return "Google CDN";
+  if (u.includes("pixeldrain") || u.includes("pixel.")) return "Pixeldrain";
+  if (u.includes("googleusercontent.com") || u.includes("googleapis.com")) return "Google CDN";
+  if (u.includes("hubcdn") || u.includes("gpdl") || u.includes("fsl")) return "Fast FSL";
   if (u.includes("workers.dev")) return "Fast Worker";
   if (u.includes(".m3u8")) return "HLS Stream";
   return "Direct CDN";
-}
-
-function resolveUrl(href, base) {
-  try {
-    return new URL(href, base || activeBase).toString().replace(/^http:\/\//i, "https://");
-  } catch (e) {
-    return String(href || "").replace(/^http:\/\//i, "https://");
-  }
 }
 
 async function fetchWithVddos(url, referer, signal) {
@@ -194,14 +203,21 @@ function extractDirectLinks(html, baseUrl) {
   const found = [];
   const add = (raw) => {
     const u = resolveUrl(String(raw || "").replace(/&amp;/g, "&").trim(), baseUrl);
-    if (u && /^https:\/\//i.test(u) && !isBlockedHost(u) && !found.includes(u)) {
+    if (
+      u &&
+      /^https:\/\//i.test(u) &&
+      !isBlockedHost(u) &&
+      !isStaticAsset(u) &&
+      !/hubcloud\.php|linkmake\.in\/view\/|\/cloud\/|\/drive\//i.test(u) &&
+      !found.includes(u)
+    ) {
       found.push(u);
     }
   };
 
   const patterns = [
     /https?:\/\/[^"'\s<>]+\.(?:mp4|mkv|m3u8)(?:\?[^"'\s<>]*)?/gi,
-    /https?:\/\/[^"'\s<>]*(?:googleusercontent\.com|workers\.dev|r2\.dev|r2\.cloudflarestorage\.com|cloudflarestorage\.com|pixeldrain\.(?:com|dev)\/api\/file\/|fastdl|fsl\.)[^"'\s<>]*/gi,
+    /https?:\/\/[^"'\s<>]*(?:googleusercontent\.com|storage\.googleapis\.com|workers\.dev|r2\.dev|r2\.cloudflarestorage\.com|cloudflarestorage\.com|pixeldrain\.(?:com|dev)\/api\/file\/|pixel\.hubcdn|hubcdn\.|gpdl|fsl[0-9a-z-]*\.|fastdl|b-cdn\.net|backblazeb2\.com|10gbps|pub-[a-f0-9]+\.)[^"'\s<>]*/gi,
   ];
 
   for (const re of patterns) {
@@ -217,17 +233,64 @@ function extractDirectLinks(html, baseUrl) {
   return found;
 }
 
+// HubCloud Step-2 buttons (FSL, 10Gbps, PixelServer, Download File)
+function extractHubCloudButtons(html, baseUrl) {
+  const found = [];
+  const anchorRegex = /<a\b([^>]*)href=["'](https?:\/\/[^"']+)["']([^>]*)>([\s\S]*?)<\/a>/gi;
+
+  for (const m of String(html || "").matchAll(anchorRegex)) {
+    const attrs = `${m[1]} ${m[3]}`;
+    const href = m[2].replace(/&amp;/g, "&").trim();
+    const text = m[4].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+
+    if (
+      !href ||
+      href === baseUrl ||
+      isBlockedHost(href) ||
+      isStaticAsset(href) ||
+      /hubcloud\.[a-z]+\/(?:drive|video|file)|hubcloud\.php|login|dmca|policy|contact|home|index/i.test(href)
+    ) {
+      continue;
+    }
+
+    const isActionBtn =
+      /\b(fsl|10gbps|pixel|download|server|cloud|direct|r2|buzz|fast|instant|cdn)\b/i.test(text) ||
+      /btn-(?:success|primary|danger|info|warning)/i.test(attrs);
+
+    if (isActionBtn) {
+      const pdMatch = href.match(/https?:\/\/(pixeldrain\.(?:dev|com))\/u\/([A-Za-z0-9_-]+)/i);
+      const finalHref = pdMatch ? `https://${pdMatch[1]}/api/file/${pdMatch[2]}?download` : href;
+      if (!found.includes(finalHref)) found.push(finalHref);
+    }
+  }
+
+  return found;
+}
+
 async function resolveHubCloud(url, referer, signal) {
   const results = [];
+  const seen = new Set();
+  const addRes = (u) => {
+    if (u && !seen.has(u) && !isBlockedHost(u)) {
+      seen.add(u);
+      results.push({ url: u, referer: "", cookie: "" });
+    }
+  };
+
   try {
     const page1 = await fetchWithVddos(url, referer, signal);
-    const direct1 = extractDirectLinks(page1.html, page1.finalUrl);
-    if (direct1.length > 0) {
-      return direct1.map((u) => ({ url: u, referer: "", cookie: "" }));
+    if (page1.isDirectMedia && !isBlockedHost(page1.finalUrl)) {
+      addRes(page1.finalUrl);
+      return results;
     }
+
+    for (const u of extractDirectLinks(page1.html, page1.finalUrl)) addRes(u);
+    if (results.length > 0) return results;
 
     const nextMatch =
       page1.html.match(/https?:\/\/[^"'\s<>]*hubcloud\.php\?[^"'\s<>]+/i) ||
+      page1.html.match(/var\s+url\s*=\s*["'](https?:\/\/[^"']+)["']/i) ||
+      page1.html.match(/window\.location(?:\.href)?\s*=\s*["'](https?:\/\/[^"']+)["']/i) ||
       page1.html.match(/id=["']download["'][^>]+href=["']([^"']+)["']/i) ||
       page1.html.match(/href=["']([^"']+)["'][^>]+id=["']download["']/i);
 
@@ -235,32 +298,103 @@ async function resolveHubCloud(url, referer, signal) {
 
     const step2Url = resolveUrl((nextMatch[1] || nextMatch[0]).replace(/&amp;/g, "&"), page1.finalUrl);
     const page2 = await fetchWithVddos(step2Url, page1.finalUrl, signal);
-    const direct2 = extractDirectLinks(page2.html, page2.finalUrl);
 
-    for (const u of direct2) {
-      results.push({ url: u, referer: "", cookie: "" });
+    if (page2.isDirectMedia && !isBlockedHost(page2.finalUrl)) {
+      addRes(page2.finalUrl);
+      return results;
     }
+
+    for (const u of extractDirectLinks(page2.html, page2.finalUrl)) addRes(u);
+    for (const u of extractHubCloudButtons(page2.html, page2.finalUrl)) addRes(u);
   } catch (e) {}
   return results;
 }
 
+// FilesDL Resolver: pehle bina ?d=1 ke page padhega (HubCloud + Direct buttons), tabhi fallback karega
 async function resolveFilesDL(url, referer, signal) {
   const results = [];
-  try {
-    let targetUrl = url;
-    if (!targetUrl.includes("?d=")) {
-      targetUrl += (targetUrl.includes("?") ? "&" : "?") + "d=1";
+  const seen = new Set();
+  const addRes = (u, ref, cookie) => {
+    if (u && !seen.has(u) && !isBlockedHost(u)) {
+      seen.add(u);
+      results.push({ url: u, referer: ref || "", cookie: cookie || "" });
     }
+  };
 
-    const page = await fetchWithVddos(targetUrl, referer, signal);
+  try {
+    const cleanUrl = url.replace(/([?&])d=1(&|$)/i, "$1").replace(/[?&]$/, "");
+    const page = await fetchWithVddos(cleanUrl, referer, signal);
+
     if (page.isDirectMedia && !isBlockedHost(page.finalUrl)) {
-      results.push({ url: page.finalUrl, referer, cookie: page.cookie });
+      addRes(page.finalUrl, referer, page.cookie);
       return results;
     }
 
-    const directUrls = extractDirectLinks(page.html, page.finalUrl);
-    for (const u of directUrls) {
-      results.push({ url: u, referer: page.finalUrl, cookie: page.cookie });
+    // 1. Direct CDN links agar page par seedha mil jayein
+    for (const u of extractDirectLinks(page.html, page.finalUrl)) {
+      addRes(u, page.finalUrl, page.cookie);
+    }
+
+    // 2. FilesDL ke andar nested HubCloud links
+    const nestedHub = [];
+    for (const m of String(page.html || "").matchAll(/https?:\/\/[^"'\s<>]*hubcloud[^"'\s<>]*/gi)) {
+      const h = m[0].replace(/&amp;/g, "&").trim();
+      if (!nestedHub.includes(h)) nestedHub.push(h);
+    }
+    for (const h of nestedHub.slice(0, 2)) {
+      const hcStreams = await resolveHubCloud(h, page.finalUrl, signal);
+      for (const s of hcStreams) addRes(s.url, s.referer, s.cookie);
+    }
+
+    // 3. FilesDL ke buttons (Direct / Fast / Cloud / Server)
+    if (results.length === 0) {
+      const btnLinks = [];
+      const anchorRegex = /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+      for (const m of String(page.html || "").matchAll(anchorRegex)) {
+        const href = resolveUrl(m[1].replace(/&amp;/g, "&").trim(), page.finalUrl);
+        const text = m[2].replace(/<[^>]+>/g, " ").trim();
+        if (
+          !href ||
+          href === page.finalUrl ||
+          isBlockedHost(href) ||
+          isStaticAsset(href) ||
+          !/download|server|cloud|fast|direct|pixel|fsl|mirror|instant|watch|play/i.test(text)
+        ) {
+          continue;
+        }
+        if (!btnLinks.includes(href)) btnLinks.push(href);
+      }
+
+      for (const bUrl of btnLinks.slice(0, 3)) {
+        try {
+          if (/hubcloud/i.test(bUrl)) {
+            const hcStreams = await resolveHubCloud(bUrl, page.finalUrl, signal);
+            for (const s of hcStreams) addRes(s.url, s.referer, s.cookie);
+          } else {
+            const sub = await fetchWithVddos(bUrl, page.finalUrl, signal);
+            if (sub.isDirectMedia && !isBlockedHost(sub.finalUrl)) {
+              addRes(sub.finalUrl, page.finalUrl, sub.cookie);
+            } else {
+              for (const u of extractDirectLinks(sub.html, sub.finalUrl)) {
+                addRes(u, sub.finalUrl, sub.cookie);
+              }
+            }
+          }
+        } catch (e) {}
+      }
+    }
+
+    // 4. Last fallback: ?d=1 (sirf agar upar kuch na mile aur blocked host na ho)
+    if (results.length === 0) {
+      const dUrl = cleanUrl + (cleanUrl.includes("?") ? "&d=1" : "?d=1");
+      const dPage = await fetchWithVddos(dUrl, referer, signal);
+      if (dPage.isDirectMedia && !isBlockedHost(dPage.finalUrl)) {
+        addRes(dPage.finalUrl, referer, dPage.cookie);
+      } else {
+        for (const u of extractDirectLinks(dPage.html, dPage.finalUrl)) {
+          addRes(u, dPage.finalUrl, dPage.cookie);
+        }
+      }
     }
   } catch (e) {}
   return results;
@@ -278,6 +412,14 @@ async function resolveGenericMirror(url, referer, signal) {
     const directUrls = extractDirectLinks(page.html, page.finalUrl);
     for (const u of directUrls) {
       results.push({ url: u, referer: page.finalUrl, cookie: page.cookie });
+    }
+
+    if (results.length === 0) {
+      const hcMatch = page.html.match(/https?:\/\/[^"'\s<>]*hubcloud[^"'\s<>]*/i);
+      if (hcMatch) {
+        const hcStreams = await resolveHubCloud(hcMatch[0].replace(/&amp;/g, "&"), page.finalUrl, signal);
+        for (const s of hcStreams) results.push(s);
+      }
     }
   } catch (e) {}
   return results;
@@ -301,7 +443,7 @@ function extractCandidates(html, currentUrl) {
       seen.has(href) ||
       href === currentUrl ||
       isBlockedHost(href) ||
-      /t\.me|telegram|whatsapp|instagram|facebook|youtube|twitter|login\.html|policy\.html|dmca\.html|contact\.html/i.test(href)
+      /login\.html|policy\.html|dmca\.html|contact\.html/i.test(href)
     ) {
       continue;
     }
@@ -309,7 +451,7 @@ function extractCandidates(html, currentUrl) {
     if (/filesdl|hubcloud/i.test(href)) {
       seen.add(href);
       primaryLinks.push({ href, label: text || (/hubcloud/i.test(href) ? "HubCloud" : "FilesDL") });
-    } else if (/linkmake\.in\/view\//i.test(href) || /drive|gdflix|filepress/i.test(href)) {
+    } else if (/linkmake\.in\/view\/|filmyflydla|drive|gdflix|filepress|vcloud/i.test(href)) {
       seen.add(href);
       otherLinks.push({ href, label: text || "Mirror" });
     }
@@ -409,12 +551,12 @@ exports.getStream = async function ({ link, signal }) {
     const seen = new Set();
 
     const pushStream = (itemLabel, mediaUrl, quality, referer, cookie) => {
-      if (!mediaUrl || seen.has(mediaUrl) || isBlockedHost(mediaUrl)) return;
+      if (!mediaUrl || seen.has(mediaUrl) || isBlockedHost(mediaUrl) || isStaticAsset(mediaUrl)) return;
       seen.add(mediaUrl);
 
       const type = /\.m3u8(\?|$)/i.test(mediaUrl)
         ? "m3u8"
-        : /\.mkv(\?|$)/i.test(mediaUrl) || /pixeldrain/i.test(mediaUrl) || /r2\.cloudflarestorage/i.test(mediaUrl)
+        : /\.mkv(\?|$)/i.test(mediaUrl) || /pixeldrain|r2\.cloudflarestorage|hubcdn|gpdl/i.test(mediaUrl)
           ? "mkv"
           : "mp4";
 
@@ -485,7 +627,7 @@ exports.getStream = async function ({ link, signal }) {
     const [rawTarget, refererUrl, passedLabel] = parts;
     const normalizedRef = normalizeFilmyFlyUrl(refererUrl || "https://linkmake.in/", currentBase);
 
-    if (!/linkmake\.in\/view\//i.test(rawTarget) && /filesdl|hubcloud|drive|gdflix|filepress/i.test(rawTarget)) {
+    if (!/linkmake\.in\/view\//i.test(rawTarget) && /filesdl|hubcloud|drive|gdflix|filepress|vcloud/i.test(rawTarget)) {
       await resolveSingleMirror(rawTarget, passedLabel || "HD", normalizedRef);
       return streams;
     }
