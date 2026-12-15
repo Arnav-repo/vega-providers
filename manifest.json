@@ -4,13 +4,13 @@
     "value": "filmyfly",
     "version": "1.25",
     "icon": "https://img.iwebp.store/images/afaa901b76bc48d57a346319423035dd384208.webp",
-    "disabled": false,
+    "disabled": true,
     "type": "global"
   },
   {
     "display_name": "FilmyFly 2.0",
     "value": "filmyfly2",
-    "version": "1.0.4",
+    "version": "1.0.5",
     "icon": "https://img.iwebp.store/images/afaa901b76bc48d57a346319423035dd384208.webp",
     "disabled": false,
     "type": "global"
