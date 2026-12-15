@@ -1,4 +1,10 @@
-const BASE_URL = "https://filmyfly.haus";
+const DOMAINS_URL =
+  "https://raw.githubusercontent.com/alokpriyanka9947-lgtm/vega-providers/main/domains.json";
+const DEFAULT_BASE = "https://filmyfly.free";
+
+let activeBase = DEFAULT_BASE;
+let lastDomainCheck = 0;
+
 const UA =
   "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
 
@@ -72,12 +78,55 @@ function decryptAES128CBC(cipherHex, keyHex, ivHex) {
   return out.map((x) => (x < 16 ? "0" : "") + x.toString(16)).join("");
 }
 
+async function resolveDynamicBase(parentSignal) {
+  if (Date.now() - lastDomainCheck < 120000) return activeBase;
+
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => { try { controller.abort(); } catch (e) {} }, 1500) : null;
+
+  try {
+    const bust = Math.floor(Date.now() / 60000);
+    const res = await fetch(`${DOMAINS_URL}?t=${bust}`, {
+      signal: controller ? controller.signal : parentSignal,
+      credentials: "omit",
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data && data.filmyfly) {
+        const clean = String(data.filmyfly)
+          .trim()
+          .replace(/^http:\/\//i, "https://")
+          .replace(/\/+$/, "");
+        if (/^https:\/\//i.test(clean)) {
+          activeBase = clean;
+          lastDomainCheck = Date.now();
+        }
+      }
+    }
+  } catch (e) {
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+  return activeBase;
+}
+
 function resolveUrl(href, base) {
   try {
-    return new URL(href, base).toString().replace(/^http:\/\//i, "https://");
+    return new URL(href, base || activeBase).toString().replace(/^http:\/\//i, "https://");
   } catch (e) {
     return String(href || "").replace(/^http:\/\//i, "https://");
   }
+}
+
+function normalizeFilmyFlyUrl(rawUrl, currentBase) {
+  const full = resolveUrl(rawUrl, currentBase);
+  try {
+    const u = new URL(full);
+    if (/filmyfly\.[a-z]+/i.test(u.hostname)) {
+      return `${currentBase}${u.pathname}${u.search}`;
+    }
+  } catch (e) {}
+  return full;
 }
 
 function decodeHtml(str) {
@@ -91,9 +140,9 @@ function decodeHtml(str) {
     .trim();
 }
 
-function cleanPosterUrl(rawUrl) {
+function cleanPosterUrl(rawUrl, base) {
   if (!rawUrl) return "";
-  let url = resolveUrl(rawUrl.trim(), BASE_URL);
+  let url = resolveUrl(rawUrl.trim(), base || activeBase);
   const proxyMatch = url.match(/webp\.iwebp\.store\/[^/]+\/[^/]+-(img\.iwebp\.store\/.+)/i);
   if (proxyMatch) {
     url = "https://" + proxyMatch[1].split("?")[0];
@@ -101,11 +150,11 @@ function cleanPosterUrl(rawUrl) {
   return url;
 }
 
-async function fetchWithVddos(url, referer, signal) {
+async function fetchWithVddos(url, referer, signal, updateBase) {
   const headers = { "User-Agent": UA };
   if (referer) headers.Referer = referer;
 
-  let currentUrl = resolveUrl(url, BASE_URL);
+  let currentUrl = resolveUrl(url, activeBase);
 
   for (let attempt = 0; attempt < 4; attempt++) {
     const res = await fetch(currentUrl, {
@@ -129,6 +178,13 @@ async function fetchWithVddos(url, referer, signal) {
       headers.Referer = finalUrl;
       currentUrl = resolveUrl(redirMatch ? redirMatch[1] : finalUrl, finalUrl);
       continue;
+    }
+
+    if (updateBase) {
+      try {
+        const origin = new URL(finalUrl).origin.replace(/^http:\/\//i, "https://");
+        if (/filmyfly/i.test(origin)) activeBase = origin;
+      } catch (e) {}
     }
 
     return { html, finalUrl };
@@ -204,8 +260,9 @@ function extractQualityItems(html, currentUrl) {
 
 exports.getMeta = async function ({ link, signal }) {
   try {
-    const movieUrl = resolveUrl(link, BASE_URL);
-    const { html } = await fetchWithVddos(movieUrl, `${BASE_URL}/`, signal);
+    const currentBase = await resolveDynamicBase(signal);
+    const initialUrl = normalizeFilmyFlyUrl(link, currentBase);
+    const { html, finalUrl: movieUrl } = await fetchWithVddos(initialUrl, `${currentBase}/`, signal, true);
 
     const titleMatch = html.match(/<h[12][^>]*>([\s\S]*?)<\/h[12]>/i);
     const imgMatch =
@@ -217,7 +274,7 @@ exports.getMeta = async function ({ link, signal }) {
     const dlMatch = html.match(/<div class="dlbtn">\s*<a[^>]+href="([^"]+)"/i);
 
     const title = titleMatch ? decodeHtml(titleMatch[1].replace(/<[^>]+>/g, " ")) : "";
-    const image = imgMatch ? cleanPosterUrl(imgMatch[1]) : "";
+    const image = imgMatch ? cleanPosterUrl(imgMatch[1], movieUrl) : "";
     const synopsis = descMatch ? decodeHtml(descMatch[1].replace(/<[^>]+>/g, " ")) : "";
     const dlLink = dlMatch ? resolveUrl(dlMatch[1], movieUrl) : "";
 
@@ -225,7 +282,7 @@ exports.getMeta = async function ({ link, signal }) {
     const linkList = [];
 
     if (dlLink) {
-      const lmPage = await fetchWithVddos(dlLink, movieUrl, signal);
+      const lmPage = await fetchWithVddos(dlLink, movieUrl, signal, false);
       let items = extractQualityItems(lmPage.html, lmPage.finalUrl);
       let refererForItems = lmPage.finalUrl;
 
@@ -233,7 +290,7 @@ exports.getMeta = async function ({ link, signal }) {
       if (!hasPrimary) {
         const nestedLm = items.find((c) => /linkmake\.in\/view\//i.test(c.href));
         if (nestedLm) {
-          const nested = await fetchWithVddos(nestedLm.href, lmPage.finalUrl, signal);
+          const nested = await fetchWithVddos(nestedLm.href, lmPage.finalUrl, signal, false);
           items = extractQualityItems(nested.html, nested.finalUrl);
           refererForItems = nested.finalUrl;
         }
@@ -243,7 +300,6 @@ exports.getMeta = async function ({ link, signal }) {
         const epRegex = /\b(?:ep(?:isode)?|e)\s*0*(\d{1,3})\b/i;
         const epItems = items.filter((it) => epRegex.test(it.rawText));
 
-        // Series ke liye Episode-wise grouping
         if (isSeries && epItems.length >= 2) {
           const grouped = new Map();
           for (const it of items) {
@@ -278,7 +334,6 @@ exports.getMeta = async function ({ link, signal }) {
             });
           }
         } else {
-          // Movies ke liye clean sorted quality dropdown + top par Auto ⚡
           const formatted = items
             .map((item, idx) => ({
               label: formatQualityLabel(item.rawText, item.href, idx),
