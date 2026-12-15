@@ -131,11 +131,20 @@ function normalizeFilmyFlyUrl(rawUrl, currentBase) {
 
 function decodeHtml(str) {
   return String(str || "")
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
+      const code = parseInt(hex, 16);
+      return code < 0x10000 ? String.fromCharCode(code) : "";
+    })
+    .replace(/&#(\d+);/g, (_, num) => {
+      const code = parseInt(num, 10);
+      return code < 0x10000 ? String.fromCharCode(code) : "";
+    })
     .replace(/&amp;/g, "&")
     .replace(/&quot;/g, '"')
     .replace(/&#039;|&apos;/g, "'")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
+    .replace(/&nbsp;/g, " ")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -148,6 +157,55 @@ function cleanPosterUrl(rawUrl, base) {
     url = "https://" + proxyMatch[1].split("?")[0];
   }
   return url;
+}
+
+function isBannerTitle(t) {
+  return /filmyfly\s*official|go\s*to\s*homepage|join\s*telegram|how\s*to\s*download|^home$|^filmyfly$/i.test(
+    String(t || "").trim()
+  );
+}
+
+function cleanMovieTitle(raw) {
+  return decodeHtml(String(raw || "").replace(/<[^>]+>/g, " "))
+    .replace(/\s*[-|:]+\s*filmyfly(?:\.[a-z]+)?.*$/i, "")
+    .replace(/\b(download\s*free|full\s*movie\s*download|filmyfly(?:\.[a-z]+)?)\b/gi, "")
+    .replace(/\s*[-|:]\s*$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function extractMovieTitle(html) {
+  const candidates = [];
+  const push = (val) => {
+    const cleaned = cleanMovieTitle(val);
+    if (cleaned && cleaned.length >= 2 && !isBannerTitle(cleaned)) {
+      candidates.push(cleaned);
+    }
+  };
+
+  // 1. FilmyFly info table: <strong>Name:</strong> ...
+  const nameField = html.match(/<(?:strong|b)>\s*(?:Movie\s*)?Name\s*:?\s*<\/(?:strong|b)>\s*(?:<span[^>]*>)?([\s\S]*?)(?:<\/span>|<br|<\/div|<\/p)/i);
+  if (nameField) push(nameField[1]);
+
+  // 2. Movie title classes
+  const classTitle = html.match(/class="[^"]*(?:movie-title|fname|f-name|post-title|entry-title)[^"]*"[^>]*>([\s\S]*?)<\/(?:div|h1|h2|h3|span|p)/i);
+  if (classTitle) push(classTitle[1]);
+
+  // 3. og:title aur <title>
+  const ogTitle =
+    html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i) ||
+    html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:title["']/i);
+  if (ogTitle) push(ogTitle[1]);
+
+  const pageTitle = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  if (pageTitle) push(pageTitle[1]);
+
+  // 4. Saare h1/h2/h3 check karo (banner heading skip karke)
+  for (const m of String(html || "").matchAll(/<h[1-3][^>]*>([\s\S]*?)<\/h[1-3]>/gi)) {
+    push(m[1]);
+  }
+
+  return candidates[0] || "";
 }
 
 async function fetchWithVddos(url, referer, signal, updateBase) {
@@ -178,6 +236,17 @@ async function fetchWithVddos(url, referer, signal, updateBase) {
       headers.Referer = finalUrl;
       currentUrl = resolveUrl(redirMatch ? redirMatch[1] : finalUrl, finalUrl);
       continue;
+    }
+
+    // Meta refresh redirect follow karo
+    const metaRedir = html.match(/<meta[^>]+http-equiv=["']refresh["'][^>]+content=["'][^"']*url=([^"';\s>]+)/i);
+    if (metaRedir && metaRedir[1]) {
+      const nextUrl = resolveUrl(metaRedir[1].replace(/&amp;/g, "&"), finalUrl);
+      if (nextUrl && nextUrl !== finalUrl) {
+        headers.Referer = finalUrl;
+        currentUrl = nextUrl;
+        continue;
+      }
     }
 
     if (updateBase) {
@@ -224,32 +293,76 @@ function formatQualityLabel(rawText, href, index) {
   return label;
 }
 
+function isIgnoredHref(href, currentUrl) {
+  return (
+    !href ||
+    href === currentUrl ||
+    /^javascript:|^mailto:|^tel:|#$/i.test(href) ||
+    /fffast\.filesdl\.in|zdownload\.php|t\.me|telegram|whatsapp|instagram|facebook|youtube|twitter|login\.html|policy\.html|dmca\.html|contact\.html|how-to|\/page-cat\/|\/site-\d+\.html/i.test(href) ||
+    /\.(?:css|js|png|jpe?g|gif|webp|svg|ico)(\?|$)/i.test(href)
+  );
+}
+
+function extractDownloadEntryLinks(html, movieUrl) {
+  const found = [];
+  const add = (rawHref) => {
+    const u = resolveUrl(String(rawHref || "").replace(/&amp;/g, "&").trim(), movieUrl);
+    if (!isIgnoredHref(u, movieUrl) && !found.includes(u)) {
+      found.push(u);
+    }
+  };
+
+  // 1. Saare <div class="dlbtn"> blocks
+  for (const m of String(html || "").matchAll(/<div[^>]+class=["'][^"']*dlbtn[^"']*["'][^>]*>([\s\S]*?)<\/div>/gi)) {
+    const a = m[1].match(/<a[^>]+href=["']([^"']+)["']/i);
+    if (a) add(a[1]);
+  }
+
+  // 2. Direct known intermediate / host links movie page par
+  for (const m of String(html || "").matchAll(/<a[^>]+href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
+    const href = m[1];
+    const text = m[2].replace(/<[^>]+>/g, " ").trim();
+    if (
+      /linkmake|filesdl|hubcloud|filmyflydla|webfind|nexdrive|gdflix|filepress|vcloud|hubdrive/i.test(href) ||
+      /\b(download\s*(now|links?|file|movie|here)|get\s*download|watch\s*online)\b/i.test(text)
+    ) {
+      add(href);
+    }
+  }
+
+  return found;
+}
+
 function extractQualityItems(html, currentUrl) {
   const hrefMatches = [
-    ...String(html || "").matchAll(/<a[^>]+href=["'](https?:\/\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi),
+    ...String(html || "").matchAll(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi),
   ];
 
   const primary = [];
   const secondary = [];
   const seen = new Set();
 
+  let currentHost = "";
+  try { currentHost = new URL(currentUrl).hostname.toLowerCase(); } catch (e) {}
+
   for (const m of hrefMatches) {
-    const href = m[1].replace(/&amp;/g, "&").trim();
-    const text = m[2].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+    const href = resolveUrl(m[1].replace(/&amp;/g, "&").trim(), currentUrl);
+    const text = decodeHtml(m[2].replace(/<[^>]+>/g, " "));
 
-    if (
-      !href ||
-      seen.has(href) ||
-      href === currentUrl ||
-      /fffast\.filesdl\.in|zdownload\.php|t\.me|telegram|whatsapp|instagram|facebook|youtube|twitter|login\.html|policy\.html|dmca\.html|contact\.html/i.test(href)
-    ) {
-      continue;
-    }
+    if (isIgnoredHref(href, currentUrl) || seen.has(href)) continue;
+    if (/filmyfly\.[a-z]+\/?$/i.test(href)) continue;
 
-    if (/filesdl|hubcloud/i.test(href)) {
+    const isPrimaryHost =
+      /filesdl|hubcloud|gdflix|filepress|vcloud|hubdrive|gdtot|pixeldrain|gofile|buzzheavier|fastdl|r2\.|workers\.dev|hubcdn|gpdl|filebee|droplink/i.test(href);
+    const isNestedIntermediate =
+      /linkmake\.in\/view\/|filmyflydla|webfind|nexdrive|\/view\/|\/file\/|\/dl\//i.test(href);
+    const looksLikeQualityText =
+      /\b(360p|480p|720p|1080p|2160p|4k|hevc|x264|x265|web-dl|hdrip|bluray|episode|ep\s*\d|server\s*\d|fast\s*cloud|direct\s*download)\b|\d+(?:\.\d+)?\s*(?:MB|GB)/i.test(text);
+
+    if (isPrimaryHost) {
       seen.add(href);
       primary.push({ href, rawText: text });
-    } else if (/linkmake\.in\/view\//i.test(href) || /drive|gdflix|filepress/i.test(href)) {
+    } else if (isNestedIntermediate || (looksLikeQualityText && !href.toLowerCase().includes(currentHost))) {
       seen.add(href);
       secondary.push({ href, rawText: text });
     }
@@ -264,77 +377,70 @@ exports.getMeta = async function ({ link, signal }) {
     const initialUrl = normalizeFilmyFlyUrl(link, currentBase);
     const { html, finalUrl: movieUrl } = await fetchWithVddos(initialUrl, `${currentBase}/`, signal, true);
 
-    const titleMatch = html.match(/<h[12][^>]*>([\s\S]*?)<\/h[12]>/i);
+    const title = extractMovieTitle(html);
     const imgMatch =
       html.match(/class="movie-cover"[^>]+src="([^"]+)"/i) ||
-      html.match(/<meta[^>]+property="og:image"[^>]+content="([^"]+)"/i);
+      html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i) ||
+      html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i);
     const descMatch =
       html.match(/<strong>Description:<\/strong>\s*<span[^>]*>([\s\S]*?)<\/span>/i) ||
-      html.match(/<meta[^>]+name="description"[^>]+content="([^"]+)"/i);
-    const dlMatch = html.match(/<div class="dlbtn">\s*<a[^>]+href="([^"]+)"/i);
+      html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)["']/i);
 
-    const title = titleMatch ? decodeHtml(titleMatch[1].replace(/<[^>]+>/g, " ")) : "";
     const image = imgMatch ? cleanPosterUrl(imgMatch[1], movieUrl) : "";
     const synopsis = descMatch ? decodeHtml(descMatch[1].replace(/<[^>]+>/g, " ")) : "";
-    const dlLink = dlMatch ? resolveUrl(dlMatch[1], movieUrl) : "";
 
     const isSeries = /\b(s\d{1,2}|season\s*\d+|web\s*series|episodes?)\b/i.test(title);
     const linkList = [];
 
-    if (dlLink) {
-      const lmPage = await fetchWithVddos(dlLink, movieUrl, signal, false);
-      let items = extractQualityItems(lmPage.html, lmPage.finalUrl);
-      let refererForItems = lmPage.finalUrl;
+    // Movie page par direct qualities check karo; warna dlbtn/intermediate links follow karo
+    let items = extractQualityItems(html, movieUrl).filter((x) => !/filmyfly\.[a-z]+/i.test(x.href));
+    let refererForItems = movieUrl;
 
-      const hasPrimary = items.some((c) => /filesdl|hubcloud/i.test(c.href));
-      if (!hasPrimary) {
-        const nestedLm = items.find((c) => /linkmake\.in\/view\//i.test(c.href));
-        if (nestedLm) {
-          const nested = await fetchWithVddos(nestedLm.href, lmPage.finalUrl, signal, false);
-          items = extractQualityItems(nested.html, nested.finalUrl);
-          refererForItems = nested.finalUrl;
+    const dlCandidates = extractDownloadEntryLinks(html, movieUrl);
+    const firstDlLink = dlCandidates[0] || "";
+
+    if (items.length === 0 && dlCandidates.length > 0) {
+      for (const dlLink of dlCandidates.slice(0, 3)) {
+        const lmPage = await fetchWithVddos(dlLink, movieUrl, signal, false);
+        let found = extractQualityItems(lmPage.html, lmPage.finalUrl);
+        let ref = lmPage.finalUrl;
+
+        const hasPrimary = found.some((c) => /filesdl|hubcloud|gdflix|filepress|vcloud|hubdrive/i.test(c.href));
+        if (!hasPrimary) {
+          const nestedLm = found.find((c) => /linkmake\.in\/view\/|filmyflydla|webfind|nexdrive/i.test(c.href));
+          if (nestedLm) {
+            const nested = await fetchWithVddos(nestedLm.href, lmPage.finalUrl, signal, false);
+            const nestedItems = extractQualityItems(nested.html, nested.finalUrl);
+            if (nestedItems.length > 0) {
+              found = nestedItems;
+              ref = nested.finalUrl;
+            }
+          }
+        }
+
+        if (found.length > 0) {
+          items = found;
+          refererForItems = ref;
+          break;
         }
       }
+    }
 
-      if (items.length > 0) {
-        const epRegex = /\b(?:ep(?:isode)?|e)\s*0*(\d{1,3})\b/i;
-        const epItems = items.filter((it) => epRegex.test(it.rawText));
+    if (items.length > 0) {
+      const epRegex = /\b(?:ep(?:isode)?|e)\s*0*(\d{1,3})\b/i;
+      const epItems = items.filter((it) => epRegex.test(it.rawText));
 
-        if (isSeries && epItems.length >= 2) {
-          const grouped = new Map();
-          for (const it of items) {
-            const m = it.rawText.match(epRegex);
-            const epKey = m ? `Episode ${parseInt(m[1], 10)}` : "Complete Pack";
-            if (!grouped.has(epKey)) grouped.set(epKey, []);
-            grouped.get(epKey).push(it);
-          }
+      if (isSeries && epItems.length >= 2) {
+        const grouped = new Map();
+        for (const it of items) {
+          const m = it.rawText.match(epRegex);
+          const epKey = m ? `Episode ${parseInt(m[1], 10)}` : "Complete Pack";
+          if (!grouped.has(epKey)) grouped.set(epKey, []);
+          grouped.get(epKey).push(it);
+        }
 
-          for (const [epTitle, epList] of grouped.entries()) {
-            const formatted = epList
-              .map((item, idx) => ({
-                label: formatQualityLabel(item.rawText, item.href, idx),
-                href: item.href,
-              }))
-              .sort((a, b) => qualitySortWeight(a.label) - qualitySortWeight(b.label));
-
-            const packed = formatted
-              .slice(0, 6)
-              .map((x) => `${x.href}::${x.label}`)
-              .join(";;");
-
-            linkList.push({
-              title: epTitle,
-              directLinks: [
-                { title: "Auto ⚡", link: `auto|${refererForItems}|${packed}` },
-                ...formatted.map((x) => ({
-                  title: x.label,
-                  link: `${x.href}|${refererForItems}|${x.label}`,
-                })),
-              ],
-            });
-          }
-        } else {
-          const formatted = items
+        for (const [epTitle, epList] of grouped.entries()) {
+          const formatted = epList
             .map((item, idx) => ({
               label: formatQualityLabel(item.rawText, item.href, idx),
               href: item.href,
@@ -347,7 +453,7 @@ exports.getMeta = async function ({ link, signal }) {
             .join(";;");
 
           linkList.push({
-            title: "Select Quality",
+            title: epTitle,
             directLinks: [
               { title: "Auto ⚡", link: `auto|${refererForItems}|${packed}` },
               ...formatted.map((x) => ({
@@ -358,11 +464,34 @@ exports.getMeta = async function ({ link, signal }) {
           });
         }
       } else {
+        const formatted = items
+          .map((item, idx) => ({
+            label: formatQualityLabel(item.rawText, item.href, idx),
+            href: item.href,
+          }))
+          .sort((a, b) => qualitySortWeight(a.label) - qualitySortWeight(b.label));
+
+        const packed = formatted
+          .slice(0, 6)
+          .map((x) => `${x.href}::${x.label}`)
+          .join(";;");
+
         linkList.push({
           title: "Select Quality",
-          directLinks: [{ title: "Auto ⚡", link: `auto|${movieUrl}|${dlLink}` }],
+          directLinks: [
+            { title: "Auto ⚡", link: `auto|${refererForItems}|${packed}` },
+            ...formatted.map((x) => ({
+              title: x.label,
+              link: `${x.href}|${refererForItems}|${x.label}`,
+            })),
+          ],
         });
       }
+    } else if (firstDlLink) {
+      linkList.push({
+        title: "Select Quality",
+        directLinks: [{ title: "Auto ⚡", link: `auto|${movieUrl}|${firstDlLink}` }],
+      });
     }
 
     return {
