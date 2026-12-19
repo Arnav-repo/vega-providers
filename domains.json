@@ -1,6 +1,7 @@
 {
-  "filmyfly": "https://filmyfly.free",
+  "filmyfly": "https://filmyfly.ml",
   "filmyfly_mirrors": [
+    "https://filmyfly.ml",
     "https://filmyfly.free",
     "https://filmyfly.haus"
   ],
