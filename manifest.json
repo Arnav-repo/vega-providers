@@ -20,7 +20,7 @@
     "value": "xprimehub",
     "version": "1.0.0",
     "icon": "https://xprimehub.pics/wp-content/uploads/2026/04/cropped-icon-192x192.png",
-    "disabled": false,
+    "disabled": true,
     "type": "movie"
   }
 ]
