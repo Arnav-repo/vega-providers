@@ -1,6 +1,6 @@
 const DOMAINS_URL =
   "https://raw.githubusercontent.com/alokpriyanka9947-lgtm/vega-providers/main/domains.json";
-const DEFAULT_BASE = "https://filmyfly.free";
+const DEFAULT_BASE = "https://filmyfly.ml";
 
 let activeBase = DEFAULT_BASE;
 let lastDomainCheck = 0;
@@ -165,19 +165,66 @@ function isBannerTitle(t) {
   );
 }
 
-function cleanMovieTitle(raw) {
-  return decodeHtml(String(raw || "").replace(/<[^>]+>/g, " "))
-    .replace(/\s*[-|:]+\s*filmyfly(?:\.[a-z]+)?.*$/i, "")
-    .replace(/\b(download\s*free|full\s*movie\s*download|filmyfly(?:\.[a-z]+)?)\b/gi, "")
-    .replace(/\s*[-|:]\s*$/g, "")
+function cleanMovieNameOnly(raw) {
+  let s = decodeHtml(String(raw || "").replace(/<[^>]+>/g, " "));
+  if (!s) return "";
+
+  const yearBracket = s.match(/\s*[\(\[\{]\s*(?:19|20)\d{2}(?:\s*[-–]\s*(?:19|20)?\d{2})?\s*[\)\]\}]?/);
+  if (yearBracket && yearBracket.index >= 2) {
+    s = s.slice(0, yearBracket.index);
+  }
+
+  s = s.replace(/\s*\{[^}]*\}.*$/g, "");
+  s = s.replace(/\s*\[[^\]]*\].*$/g, "");
+  s = s.replace(
+    /\s*\([^)]*(?:hindi|english|tamil|telugu|malayalam|kannada|punjabi|marathi|bhojpuri|bengali|gujarati|korean|japanese|chinese|dual|multi|audio|dubbed|uncut|org|esub|hc|hd|480p|720p|1080p|4k|season|ep)[^)]*\).*$/i,
+    ""
+  );
+
+  const cutRe =
+    /\s+(?:bollywood|hollywood|tollywood|kollywood|south\s+hindi|south\s+indian|hindi\s+dubbed|hindi\s+movie|full\s+movie|dual\s+audio|multi\s+audio|uncut|web\s*series|hdrip|web-?dl|webrip|bluray|brrip|hdtc|hdts|camrip|predvd|esub|hc-esub|480p|720p|1080p|2160p|4k|hevc|x264|x265|download|free\s+download|filmyfly(?:\.[a-z]+)?)\b.*$/i;
+  const cutMatch = s.match(cutRe);
+  if (cutMatch && cutMatch.index >= 2) {
+    s = s.slice(0, cutMatch.index);
+  }
+
+  const plainYear = s.match(/\s+(?:19|20)\d{2}\b.*$/);
+  if (plainYear && plainYear.index >= 2) {
+    s = s.slice(0, plainYear.index);
+  }
+
+  s = s
+    .replace(/\s+\b(?:hd|hq|movie|movies|hindi|dubbed|official|full)\b$/gi, "")
+    .replace(/\s*[-|:/]+\s*$/g, "")
     .replace(/\s+/g, " ")
     .trim();
+
+  return s || decodeHtml(String(raw || "").replace(/<[^>]+>/g, " "));
 }
 
-function extractMovieTitle(html) {
+function toPremiumBold(str) {
+  let out = "";
+  for (const ch of String(str || "")) {
+    const code = ch.charCodeAt(0);
+    if (code >= 65 && code <= 90) {
+      out += String.fromCodePoint(0x1d5d4 + (code - 65));
+    } else if (code >= 97 && code <= 122) {
+      out += String.fromCodePoint(0x1d5ee + (code - 97));
+    } else if (code >= 48 && code <= 57) {
+      out += String.fromCodePoint(0x1d7ec + (code - 48));
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+function extractRawMovieTitle(html) {
   const candidates = [];
   const push = (val) => {
-    const cleaned = cleanMovieTitle(val);
+    const cleaned = decodeHtml(String(val || "").replace(/<[^>]+>/g, " "))
+      .replace(/\s*[-|:]+\s*filmyfly(?:\.[a-z]+)?.*$/i, "")
+      .trim();
     if (cleaned && cleaned.length >= 2 && !isBannerTitle(cleaned)) {
       candidates.push(cleaned);
     }
@@ -202,102 +249,6 @@ function extractMovieTitle(html) {
   }
 
   return candidates[0] || "";
-}
-
-function extractFieldText(html, labelRegex) {
-  const re = new RegExp(
-    `<(?:strong|b)>\\s*(?:${labelRegex})\\s*:?\\s*<\\/(?:strong|b)>\\s*(?:<span[^>]*>)?([\\s\\S]*?)(?:<\\/span>|<br|<\\/div|<\\/p|<\\/li)`,
-    "i"
-  );
-  const m = String(html || "").match(re);
-  return m ? decodeHtml(m[1].replace(/<[^>]+>/g, " ")) : "";
-}
-
-function extractTags(html) {
-  const raw = extractFieldText(html, "Genre|Genres|Category");
-  if (!raw) return [];
-  return raw
-    .split(/[,|/]/)
-    .map((s) => s.trim())
-    .filter((s) => s.length >= 2 && s.length <= 24 && !/movies?|hindi|dubbed|south|bollywood|hollywood/i.test(s))
-    .slice(0, 5);
-}
-
-function extractCast(html) {
-  const raw = extractFieldText(html, "Starcast|Star\\s*Cast|Stars|Cast|Actors");
-  if (!raw) return [];
-  return raw
-    .split(/[,|]/)
-    .map((s) => s.trim())
-    .filter((s) => s.length >= 2 && s.length <= 40)
-    .slice(0, 8);
-}
-
-function extractRating(html) {
-  const raw = extractFieldText(html, "IMDb\\s*Rating|Rating|IMDb");
-  const m = raw.match(/(\d(?:\.\d)?)\s*(?:\/\s*10)?/);
-  return m ? m[1] : "";
-}
-
-// Auto IMDb ID lookup (unlocks Web, Explore, Logo, Rating & Genres in Vega)
-async function lookupImdbId(html, title, isSeries, parentSignal) {
-  // 1. Direct IMDb link ya tt-ID agar page HTML mein ho
-  const directMatch =
-    String(html || "").match(/imdb\.com\/title\/(tt\d{7,9})/i) ||
-    String(html || "").match(/\b(tt\d{7,9})\b/);
-  if (directMatch) return directMatch[1];
-
-  // 2. Title + Year clean karke IMDb public suggestion API se fast lookup
-  const yearMatch = String(title || "").match(/\b(19\d{2}|20\d{2})\b/);
-  const year = yearMatch ? parseInt(yearMatch[1], 10) : null;
-
-  let cleanName = String(title || "")
-    .replace(/\([^)]*\)/g, " ")
-    .replace(/\[[^\]]*\]/g, " ")
-    .replace(/\b(19\d{2}|20\d{2})\b.*$/i, "")
-    .replace(/\b(hindi|english|telugu|tamil|malayalam|kannada|punjabi|bengali|dual\s*audio|multi\s*audio|uncut|dubbed|full\s*movie|web-?dl|hdrip|bluray|season\s*\d+|s\d{1,2})\b.*$/i, "")
-    .replace(/[-|:]+$/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-
-  if (!cleanName || cleanName.length < 2) return "";
-
-  const query = year ? `${cleanName} ${year}` : cleanName;
-  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => { try { controller.abort(); } catch (e) {} }, 1500) : null;
-
-  try {
-    const url = `https://v3.sg.media-imdb.com/suggestion/x/${encodeURIComponent(query.toLowerCase())}.json`;
-    const res = await fetch(url, {
-      headers: { "User-Agent": UA },
-      signal: controller ? controller.signal : parentSignal,
-      credentials: "omit",
-    });
-    if (!res.ok) return "";
-    const data = await res.json();
-    const list = (data && Array.isArray(data.d) ? data.d : []).filter(
-      (item) => item && typeof item.id === "string" && /^tt\d{7,9}$/.test(item.id)
-    );
-    if (list.length === 0) return "";
-
-    if (year) {
-      const exactYear = list.find((item) => item.y === year);
-      if (exactYear) return exactYear.id;
-      const nearYear = list.find((item) => typeof item.y === "number" && Math.abs(item.y - year) <= 1);
-      if (nearYear) return nearYear.id;
-    }
-
-    if (isSeries) {
-      const tvItem = list.find((item) => /tv/i.test(String(item.qid || item.q || "")));
-      if (tvItem) return tvItem.id;
-    }
-
-    return list[0].id;
-  } catch (e) {
-    return "";
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
 }
 
 async function fetchWithVddos(url, referer, signal, updateBase) {
@@ -549,13 +500,12 @@ function extractLinksFromPage(html, currentUrl, allowGenericQualityLinks) {
       }
     }
 
-    // Combined multi-quality wrapper ("480p 720p 1080p") ko pehle intermediate treat karo
-    if (isIntermediatePage(href) || isCombinedWrapperText(text)) {
-      seen.add(href);
-      nextIntermediates.push({ href, rawText: text });
-    } else if (isPrimaryFileHost(href)) {
+    if (isPrimaryFileHost(href)) {
       seen.add(href);
       fileItems.push({ href, rawText: text });
+    } else if (isIntermediatePage(href) || isCombinedWrapperText(text)) {
+      seen.add(href);
+      nextIntermediates.push({ href, rawText: text });
     } else if (
       allowGenericQualityLinks &&
       !href.toLowerCase().includes(currentHost) &&
@@ -575,7 +525,10 @@ exports.getMeta = async function ({ link, signal }) {
     const initialUrl = normalizeFilmyFlyUrl(link, currentBase);
     const { html, finalUrl: movieUrl } = await fetchWithVddos(initialUrl, `${currentBase}/`, signal, true);
 
-    const title = extractMovieTitle(html);
+    const rawTitle = extractRawMovieTitle(html);
+    const isSeries = /\b(s\d{1,2}|season\s*\d+|web\s*series|episodes?)\b/i.test(rawTitle);
+    const title = toPremiumBold(cleanMovieNameOnly(rawTitle));
+
     const imgMatch =
       html.match(/class="movie-cover"[^>]+src="([^"]+)"/i) ||
       html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i) ||
@@ -586,16 +539,9 @@ exports.getMeta = async function ({ link, signal }) {
 
     const image = imgMatch ? cleanPosterUrl(imgMatch[1], movieUrl) : "";
     const synopsis = descMatch ? decodeHtml(descMatch[1].replace(/<[^>]+>/g, " ")) : "";
-    const isSeries = /\b(s\d{1,2}|season\s*\d+|web\s*series|episodes?)\b/i.test(title);
-
-    const tags = extractTags(html);
-    const cast = extractCast(html);
-    const rating = extractRating(html);
-
-    // IMDb lookup ko download-page scraping ke saath parallel chalao (zero extra delay)
-    const imdbPromise = lookupImdbId(html, title, isSeries, signal);
 
     const linkList = [];
+
     const movieScan = extractLinksFromPage(html, movieUrl, false);
     let items = movieScan.fileItems;
     let refererForItems = movieUrl;
@@ -702,31 +648,14 @@ exports.getMeta = async function ({ link, signal }) {
       });
     }
 
-    const imdbId = await imdbPromise;
-
     return {
       title,
       synopsis,
       image,
-      imdbId,
       type: isSeries ? "series" : "movie",
-      tags,
-      cast,
-      rating,
-      link: movieUrl,
       linkList,
     };
   } catch (e) {
-    return {
-      title: "",
-      synopsis: "",
-      image: "",
-      imdbId: "",
-      type: "movie",
-      tags: [],
-      cast: [],
-      rating: "",
-      linkList: [],
-    };
+    return { title: "", synopsis: "", image: "", type: "movie", linkList: [] };
   }
 };
