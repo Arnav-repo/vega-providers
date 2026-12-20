@@ -1,3 +1,5 @@
+const USE_BOLD_FONT = true;
+
 const DOMAINS_URL =
   "https://raw.githubusercontent.com/alokpriyanka9947-lgtm/vega-providers/main/domains.json";
 const DEFAULT_MIRRORS = [
@@ -203,18 +205,64 @@ function cleanPosterUrl(rawUrl, base) {
   return url;
 }
 
+function toBoldFont(str) {
+  if (!USE_BOLD_FONT) return str;
+  let out = "";
+  for (let i = 0; i < str.length; i++) {
+    const code = str.charCodeAt(i);
+    if (code >= 65 && code <= 90) {
+      out += String.fromCodePoint(0x1d5d4 + (code - 65));
+    } else if (code >= 97 && code <= 122) {
+      out += String.fromCodePoint(0x1d5ee + (code - 97));
+    } else if (code >= 48 && code <= 57) {
+      out += String.fromCodePoint(0x1d7ec + (code - 48));
+    } else {
+      out += str[i];
+    }
+  }
+  return out;
+}
+
 function cleanTitle(raw) {
-  const cleaned = decodeHtml(String(raw || "").replace(/<[^>]+>/g, " "))
+  let t = decodeHtml(String(raw || "").replace(/<[^>]+>/g, " "));
+  if (!t) return "";
+
+  // 1. Year bracket (2025) / [2025] aur uske baad ka saara extra text hatao
+  const yearCut = t.replace(/\s*[\(\[]\s*(?:19|20)\d{2}\s*[\)\]][\s\S]*$/i, "").trim();
+  const hadYear = yearCut !== t && yearCut.length >= 1;
+  if (hadYear) {
+    t = yearCut;
+  }
+
+  // 2. Language / Audio brackets jaise (Hindi + Telugu) ya {Hindi + Malayalam} hatao
+  const langCut = t
     .replace(
-      /\b(download|free\s+download|full\s+movie|filmyfly(?:\.[a-z]+)?|hd\s*480p|480p|720p|1080p|2160p|esub|hc-esub|web-dl|hdrip|bluray|hevc|x264|x265)\b/gi,
+      /\s*[\(\{\[]\s*(?:hindi|english|tamil|telugu|malayalam|kannada|punjabi|bengali|marathi|bhojpuri|korean|japanese|dual\s*audio|multi\s*audio|uncut|org|esub|hd)[\s\S]*$/i,
       ""
     )
+    .trim();
+  if (langCut.length >= 1) t = langCut;
+
+  // 3. Agar year nahi tha, toh Bollywood/South/Dubbed/Movie/HD tags aur uske baad ka text hatao
+  if (!hadYear) {
+    const tagCut = t
+      .replace(
+        /\s+\b(?:bollywood|hollywood|south\s+hindi|south\s+indian|punjabi\s+movie|bhojpuri\s+movie|marathi\s+movie|hindi\s+dubbed|hindi\s+movie|dual\s+audio|multi\s+audio|uncut|full\s+movie|web\s+series|hd\s*480p|480p|720p|1080p|2160p|4k|esub|hc-esub|web-dl|webrip|hdrip|bluray|hdtc|hdts|camrip|hevc|x264|x265|10bit|download|free\s+download|filmyfly(?:\.[a-z]+)?)\b[\s\S]*$/i,
+        ""
+      )
+      .replace(/\s+\b(?:hindi|dubbed|movie|hd)\b\s*$/gi, "")
+      .trim();
+    if (tagCut.length >= 1) t = tagCut;
+  }
+
+  t = t
     .replace(/[\[\]{}]/g, " ")
     .replace(/\(\s*\)/g, "")
-    .replace(/\s*[-|:]\s*$/g, "")
+    .replace(/\s*[-|:]+\s*$/g, "")
     .replace(/\s+/g, " ")
     .trim();
-  return cleaned || decodeHtml(String(raw || "").replace(/<[^>]+>/g, " "));
+
+  return t || decodeHtml(String(raw || "").replace(/<[^>]+>/g, " "));
 }
 
 function makeSlug(str) {
@@ -222,6 +270,14 @@ function makeSlug(str) {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
+}
+
+function formatOutputPosts(items) {
+  return items.map((item) => ({
+    title: toBoldFont(item.title),
+    link: item.link,
+    image: item.image,
+  }));
 }
 
 async function fetchSingleMirror(targetUrl, signal) {
@@ -327,7 +383,6 @@ function parsePostsFromHtml(html, baseUrl, isSearch) {
     posts.push({ title, link, image });
   };
 
-  // Method 1: Poster <img> aur movie title <a> aas-paas hon
   const pairRegex =
     /<img\b[^>]+(?:data-src|data-original|src)=["']([^"']+)["'][^>]*>[\s\S]{0,450}?<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
   for (const m of rawHtml.matchAll(pairRegex)) {
@@ -336,7 +391,6 @@ function parsePostsFromHtml(html, baseUrl, isSearch) {
     addPost(m[2], m[3], imgUrl);
   }
 
-  // Method 2: <a> tag ke andar hi <img> ho
   const anchorWithImg = /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
   for (const m of rawHtml.matchAll(anchorWithImg)) {
     const href = m[1];
@@ -354,7 +408,6 @@ function parsePostsFromHtml(html, baseUrl, isSearch) {
     addPost(href, rawTitle, imgUrl);
   }
 
-  // Method 3: Text-only movie links (sirf /page-download/ ya to-fid=)
   if (isSearch || posts.length === 0) {
     const plainAnchor = /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
     for (const m of rawHtml.matchAll(plainAnchor)) {
@@ -428,7 +481,7 @@ function parseSearchApiResults(data, baseOrigin, requestedPage) {
     const rawTitle =
       item.title || item.name || item.movie_name || item.post_title || "";
     const title = cleanTitle(rawTitle);
-    if (!title || title.length < 2) continue;
+    if (!title || title.length < 1) continue;
 
     const rawUrl = item.url || item.link || item.permalink || item.href || "";
     const id =
@@ -508,7 +561,6 @@ async function runSearch(arg1, arg2, arg3, arg4) {
       apiItems = await fetchJsonSearch(activeSearchApi, q, p, baseOrigin, signal);
     } catch (e) {}
 
-    // Agar API response valid aaya (chahe 0 results hon ya page > total_pages), seedha wahi return karo
     if (Array.isArray(apiItems)) {
       const ql = q.toLowerCase();
       const words = ql.split(/\s+/).filter((w) => w.length >= 2);
@@ -522,10 +574,10 @@ async function runSearch(arg1, arg2, arg3, arg4) {
         };
         return score(a.title) - score(b.title);
       });
-      return apiItems;
+      return formatOutputPosts(apiItems);
     }
 
-    // 2. Fallback: sirf tab jab JSON API fail/unreachable ho
+    // 2. Fallback: sirf tab jab JSON API unreachable ho
     let items = [];
     if (p === 1) {
       try {
@@ -536,7 +588,7 @@ async function runSearch(arg1, arg2, arg3, arg4) {
           if (newApiBase !== cleanBase(activeSearchApi)) {
             activeSearchApi = newApiBase;
             const retryItems = await fetchJsonSearch(activeSearchApi, q, p, getOrigin(baseUrl), signal);
-            if (Array.isArray(retryItems)) return retryItems;
+            if (Array.isArray(retryItems)) return formatOutputPosts(retryItems);
           }
         }
         items = parsePostsFromHtml(html, baseUrl, true);
@@ -552,7 +604,7 @@ async function runSearch(arg1, arg2, arg3, arg4) {
       items = parsePostsFromHtml(html, baseUrl, true);
     }
 
-    return items;
+    return formatOutputPosts(items);
   } catch (e) {
     return [];
   }
@@ -575,7 +627,7 @@ exports.getPosts = async function (params) {
       items = items.filter((x) => !p1Links.has(x.link.toLowerCase()));
     }
 
-    return items;
+    return formatOutputPosts(items);
   } catch (e) {
     return [];
   }
