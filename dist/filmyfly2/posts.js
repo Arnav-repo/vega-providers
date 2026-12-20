@@ -5,8 +5,10 @@ const DEFAULT_MIRRORS = [
   "https://filmyfly.free",
   "https://filmyfly.haus",
 ];
+const DEFAULT_SEARCH_API = "https://webfind.filmyflydla.space";
 
 let activeBase = DEFAULT_MIRRORS[0];
+let activeSearchApi = DEFAULT_SEARCH_API;
 let cachedMirrors = [...DEFAULT_MIRRORS];
 let lastDomainCheck = 0;
 
@@ -120,6 +122,10 @@ async function resolveDynamicMirrors(parentSignal) {
           activeBase = primary;
         }
       }
+      if (data && data.filmyfly_search_api) {
+        const api = cleanBase(data.filmyfly_search_api);
+        if (/^https:\/\//i.test(api)) activeSearchApi = api;
+      }
       if (data && Array.isArray(data.filmyfly_mirrors)) {
         for (const m of data.filmyfly_mirrors) {
           const cm = cleanBase(m);
@@ -146,6 +152,17 @@ function resolveUrl(href, base) {
   } catch (e) {
     return String(href || "").replace(/^http:\/\//i, "https://");
   }
+}
+
+function normalizeMovieLink(rawUrl, baseOrigin) {
+  const full = resolveUrl(rawUrl, baseOrigin);
+  try {
+    const u = new URL(full);
+    if (/filmyfly\.[a-z]+/i.test(u.hostname)) {
+      return `${baseOrigin}${u.pathname}${u.search}`;
+    }
+  } catch (e) {}
+  return full;
 }
 
 function getOrigin(url) {
@@ -178,7 +195,7 @@ function decodeHtml(str) {
 
 function cleanPosterUrl(rawUrl, base) {
   if (!rawUrl) return "";
-  let url = resolveUrl(rawUrl.trim(), base || activeBase);
+  let url = resolveUrl(String(rawUrl).trim(), base || activeBase);
   const proxyMatch = url.match(/webp\.iwebp\.store\/[^/]+\/[^/]+-(img\.iwebp\.store\/.+)/i);
   if (proxyMatch) {
     url = "https://" + proxyMatch[1].split("?")[0];
@@ -187,7 +204,7 @@ function cleanPosterUrl(rawUrl, base) {
 }
 
 function cleanTitle(raw) {
-  return decodeHtml(String(raw || "").replace(/<[^>]+>/g, " "))
+  const cleaned = decodeHtml(String(raw || "").replace(/<[^>]+>/g, " "))
     .replace(
       /\b(download|free\s+download|full\s+movie|filmyfly(?:\.[a-z]+)?|hd\s*480p|480p|720p|1080p|2160p|esub|hc-esub|web-dl|hdrip|bluray|hevc|x264|x265)\b/gi,
       ""
@@ -197,6 +214,14 @@ function cleanTitle(raw) {
     .replace(/\s*[-|:]\s*$/g, "")
     .replace(/\s+/g, " ")
     .trim();
+  return cleaned || decodeHtml(String(raw || "").replace(/<[^>]+>/g, " "));
+}
+
+function makeSlug(str) {
+  return decodeHtml(String(str || ""))
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
 }
 
 async function fetchSingleMirror(targetUrl, signal) {
@@ -269,13 +294,13 @@ function parsePostsFromHtml(html, baseUrl, isSearch) {
   const isBadLink = (link) => {
     if (!link || link === baseOrigin || link === `${baseOrigin}/`) return true;
     if (/\/site-\d+\.html/i.test(link) && !/[?&]to-fid=/i.test(link)) return true;
-    return /\/page-cat\/|search\.html|login\.html|policy\.html|privacy|disclaimer|terms|dmca\.html|contact\.html|how-to|t\.me|telegram|whatsapp|instagram|facebook|youtube|twitter|javascript:|#$/i.test(
+    return /\/page-cat\/|search\.html|login\.html|policy|privacy|disclaimer|terms|dmca|contact|about-us|about\.html|sitemap|request|report|how-to|t\.me|telegram|whatsapp|instagram|facebook|youtube|twitter|javascript:|#$/i.test(
       link
     );
   };
 
   const isNavTitle = (t) =>
-    /^(home|next|prev|previous|back|top|more|menu|search|categories|bollywood|hollywood|south|web\s*series|animated|latest|telegram|join|how\s*to\s*download|go\s*to\s*homepage|filmyfly)$/i.test(
+    /^(home|next|prev|previous|back|top|more|menu|search|categories|bollywood|hollywood|south|web\s*series|animated|latest|telegram|join|contact\s*us|about\s*us|privacy\s*policy|dmca|disclaimer|terms|request|report|how\s*to\s*download|go\s*to\s*homepage|filmyfly)$/i.test(
       String(t || "").trim()
     );
 
@@ -329,17 +354,13 @@ function parsePostsFromHtml(html, baseUrl, isSearch) {
     addPost(href, rawTitle, imgUrl);
   }
 
-  // Method 3: Text-only movie links (search results mein agar poster missing ho)
+  // Method 3: Text-only movie links (sirf /page-download/ ya to-fid=)
   if (isSearch || posts.length === 0) {
     const plainAnchor = /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
     for (const m of rawHtml.matchAll(plainAnchor)) {
       const href = m[1];
       const fullLink = resolveUrl(href, baseOrigin);
-      const looksLikeMovieUrl =
-        /\/page-download\/|[?&]to-fid=|-\d{4}\b|\/[a-z0-9]+-[a-z0-9]+-[a-z0-9]+\.html/i.test(
-          fullLink
-        );
-      if (!looksLikeMovieUrl) continue;
+      if (!/\/page-download\/|[?&]to-fid=/i.test(fullLink)) continue;
       addPost(href, m[2], "");
     }
   }
@@ -384,6 +405,93 @@ function normalizeSearchArgs(arg1, arg2, arg3, arg4) {
   };
 }
 
+function parseSearchApiResults(data, baseOrigin, requestedPage) {
+  if (!data || typeof data !== "object") return null;
+
+  const totalPages = parseInt(data.total_pages, 10);
+  if (!isNaN(totalPages) && requestedPage > totalPages) {
+    return [];
+  }
+
+  const list = Array.isArray(data)
+    ? data
+    : data.results || data.data || data.items || data.movies || data.posts || data.hits;
+
+  if (!Array.isArray(list)) return null;
+
+  const posts = [];
+  const seen = new Set();
+
+  for (const item of list) {
+    if (!item || typeof item !== "object") continue;
+
+    const rawTitle =
+      item.title || item.name || item.movie_name || item.post_title || "";
+    const title = cleanTitle(rawTitle);
+    if (!title || title.length < 2) continue;
+
+    const rawUrl = item.url || item.link || item.permalink || item.href || "";
+    const id =
+      item.filmyfly ||
+      item.id ||
+      item.fid ||
+      item.post_id ||
+      item.movie_id ||
+      "";
+    const slug = item.slug || makeSlug(rawTitle || title);
+
+    let link = "";
+    if (rawUrl) {
+      link = normalizeMovieLink(rawUrl, baseOrigin);
+    } else if (id) {
+      link = `${baseOrigin}/page-download/${id}/${slug || "movie"}.html`;
+    } else if (slug) {
+      link = `${baseOrigin}/${String(slug).replace(/^\/+/, "")}`;
+    }
+
+    if (!link) continue;
+    const key = link.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    const rawImg =
+      item.poster ||
+      item.image ||
+      item.thumb ||
+      item.thumbnail ||
+      item.img ||
+      item.cover ||
+      item.photo ||
+      "";
+
+    posts.push({
+      title,
+      link,
+      image: cleanPosterUrl(rawImg, baseOrigin),
+    });
+  }
+
+  return posts;
+}
+
+async function fetchJsonSearch(apiBase, q, page, baseOrigin, signal) {
+  const endpoint = `${cleanBase(apiBase)}/search?q=${encodeURIComponent(q)}&page=${page}&per_page=20`;
+  const res = await fetch(endpoint, {
+    headers: {
+      "User-Agent": UA,
+      Accept: "application/json, text/plain, */*",
+      Referer: `${baseOrigin}/`,
+      Origin: baseOrigin,
+    },
+    signal,
+    credentials: "omit",
+  });
+
+  if (!res.ok) return null;
+  const data = await res.json();
+  return parseSearchApiResults(data, baseOrigin, page);
+}
+
 async function runSearch(arg1, arg2, arg3, arg4) {
   const { searchQuery, page, signal } = normalizeSearchArgs(arg1, arg2, arg3, arg4);
   const q = String(searchQuery || "").trim();
@@ -391,59 +499,58 @@ async function runSearch(arg1, arg2, arg3, arg4) {
   const p = Math.max(1, parseInt(page, 10) || 1);
 
   try {
-    const enc = encodeURIComponent(q);
-    const plusEnc = enc.replace(/%20/g, "+");
+    await resolveDynamicMirrors(signal);
+    const baseOrigin = getOrigin(activeBase);
 
-    const searchPaths =
-      p === 1
-        ? [
-            `/search.html?search=${enc}`,
-            ...(plusEnc !== enc ? [`/search.html?search=${plusEnc}`] : []),
-            `/site-1.html?to-search=${enc}`,
-          ]
-        : [
-            `/search.html?search=${enc}&page=${p}`,
-            `/search.html?search=${enc}&to-page=${p}`,
-            `/site-1.html?to-search=${enc}&to-page=${p}`,
-          ];
+    // 1. Primary: webfind.filmyflydla.space JSON Search API
+    let apiItems = null;
+    try {
+      apiItems = await fetchJsonSearch(activeSearchApi, q, p, baseOrigin, signal);
+    } catch (e) {}
 
+    // Agar API response valid aaya (chahe 0 results hon ya page > total_pages), seedha wahi return karo
+    if (Array.isArray(apiItems)) {
+      const ql = q.toLowerCase();
+      const words = ql.split(/\s+/).filter((w) => w.length >= 2);
+      apiItems.sort((a, b) => {
+        const score = (title) => {
+          const tl = title.toLowerCase();
+          if (tl.startsWith(ql)) return 0;
+          if (tl.includes(ql)) return 1;
+          if (words.length > 0 && words.every((w) => tl.includes(w))) return 2;
+          return 3;
+        };
+        return score(a.title) - score(b.title);
+      });
+      return apiItems;
+    }
+
+    // 2. Fallback: sirf tab jab JSON API fail/unreachable ho
     let items = [];
-    let matchedPath = "";
-
-    for (const path of searchPaths) {
-      const { html, baseUrl } = await fetchHtml(path, signal);
-      const parsed = parsePostsFromHtml(html, baseUrl, true);
-      if (parsed.length > 0) {
-        items = parsed;
-        matchedPath = path;
-        break;
-      }
+    if (p === 1) {
+      try {
+        const { html, baseUrl } = await fetchHtml(`/search.html?search=${encodeURIComponent(q)}`, signal);
+        const discoveredApi = html.match(/https?:\/\/[a-z0-9.-]+\/search\b/i);
+        if (discoveredApi) {
+          const newApiBase = cleanBase(discoveredApi[0].replace(/\/search$/i, ""));
+          if (newApiBase !== cleanBase(activeSearchApi)) {
+            activeSearchApi = newApiBase;
+            const retryItems = await fetchJsonSearch(activeSearchApi, q, p, getOrigin(baseUrl), signal);
+            if (Array.isArray(retryItems)) return retryItems;
+          }
+        }
+        items = parsePostsFromHtml(html, baseUrl, true);
+      } catch (e) {}
     }
 
-    if (p > 1 && items.length > 0) {
-      const p1Path = matchedPath.startsWith("/search.html")
-        ? `/search.html?search=${enc}`
-        : `/site-1.html?to-search=${enc}`;
-      const p1 = await fetchHtml(p1Path, signal);
-      const p1Links = new Set(
-        parsePostsFromHtml(p1.html, p1.baseUrl, true).map((x) => x.link.toLowerCase())
-      );
-      items = items.filter((x) => !p1Links.has(x.link.toLowerCase()));
+    if (items.length === 0) {
+      const legacyPath =
+        p === 1
+          ? `/site-1.html?to-search=${encodeURIComponent(q)}`
+          : `/site-1.html?to-search=${encodeURIComponent(q)}&to-page=${p}`;
+      const { html, baseUrl } = await fetchHtml(legacyPath, signal);
+      items = parsePostsFromHtml(html, baseUrl, true);
     }
-
-    const ql = q.toLowerCase();
-    const words = ql.split(/\s+/).filter((w) => w.length >= 2);
-
-    items.sort((a, b) => {
-      const score = (title) => {
-        const tl = title.toLowerCase();
-        if (tl.startsWith(ql)) return 0;
-        if (tl.includes(ql)) return 1;
-        if (words.length > 0 && words.every((w) => tl.includes(w))) return 2;
-        return 3;
-      };
-      return score(a.title) - score(b.title);
-    });
 
     return items;
   } catch (e) {
