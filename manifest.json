@@ -22,5 +22,13 @@
     "icon": "https://xprimehub.pics/wp-content/uploads/2026/04/cropped-icon-192x192.png",
     "disabled": true,
     "type": "movie"
+  },
+  {
+    "display_name": "Hicine",
+    "value": "hicine",
+    "version": "1.0.0",
+    "icon": "https://hicine.one/favicon.svg",
+    "disabled": false,
+    "type": "global"
   }
 ]
