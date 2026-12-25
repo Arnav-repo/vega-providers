@@ -25,7 +25,12 @@ interface DlOption {
 function guessStreamType(url: string): string {
   if (/\.m3u8(\?|$)/i.test(url)) return "m3u8";
   if (/\.mkv(\?|$)/i.test(url)) return "mkv";
+  if (/\.webm(\?|$)/i.test(url)) return "webm";
   return "mp4";
+}
+
+function isDirectMediaUrl(url: string): boolean {
+  return /\.(mkv|mp4|m3u8|webm)(\?|$)/i.test(url);
 }
 
 export const getStream = async function ({
@@ -136,6 +141,25 @@ export const getStream = async function ({
             }
           } catch {
             // ignore pixeldrain failure
+          }
+        } else if (opt.kind === "page" && opt.k) {
+          try {
+            const goRes = await axios.get(
+              `${BASE_URL}/hapi/go?k=${encodeURIComponent(opt.k)}&m=u`,
+              { headers, signal }
+            );
+            const pageUrl = String(goRes.data?.url || "").trim();
+            if (!pageUrl) continue;
+            if (pageUrl.includes("pixeldrain") && pageUrl.includes("/u/")) {
+              addStream(
+                `${hostName} - ${optName}`,
+                pageUrl.replace("/u/", "/api/file/")
+              );
+            } else if (isDirectMediaUrl(pageUrl)) {
+              addStream(`${hostName} - ${optName}`, pageUrl);
+            }
+          } catch {
+            // ignore individual page option failure
           }
         }
       }
