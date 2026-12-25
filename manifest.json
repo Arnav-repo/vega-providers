@@ -86,5 +86,13 @@
     "icon": "https://raw.githubusercontent.com/solo12345689/AnyFilm/main/app/src/main/res/drawable/ic_ott_pikashow.jpg",
     "disabled": false,
     "type": "india"
+  },
+  {
+    "display_name": "MovieArnav",
+    "value": "moviearnav",
+    "version": "1.0.0",
+    "icon": "https://movieboxhd.net/favicon.ico",
+    "disabled": false,
+    "type": "global"
   }
 ]
