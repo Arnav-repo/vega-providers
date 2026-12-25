@@ -38,5 +38,13 @@
     "icon": "https://raw.githubusercontent.com/ArethaTv/Nehflix/main/assets/images/app_logo.png",
     "disabled": false,
     "type": "global"
+  },
+  {
+    "display_name": "Nehflix Prime",
+    "value": "nehflixPrime",
+    "version": "1.0.0",
+    "icon": "https://raw.githubusercontent.com/ArethaTv/Nehflix/main/assets/images/app_logo.png",
+    "disabled": false,
+    "type": "global"
   }
 ]
