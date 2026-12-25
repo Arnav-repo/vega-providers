@@ -2,8 +2,8 @@
 
 Personal provider repository for the **Vega** app.
 
-[![Add to Vega](https://img.shields.io/badge/Vega-Add%20Source-6366F1?style=for-the-badge)](https://vega.8man.in/add-source)
-[![Donate](https://img.shields.io/badge/Support-Donate-10B981?style=for-the-badge)](https://vega-app.in/donate)
+[![Add to Vega]
+(https://github.com/Arnav-repo/vega-providers)
 
 ---
 
