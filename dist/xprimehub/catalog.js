@@ -1,27 +1,3 @@
-"use strict";
-Object.defineProperty(exports, "__esModule", { value: true });
-exports.genres = exports.catalog = void 0;
-exports.catalog = [
-  { title: "Latest", filter: "/" },
-  { title: "Hindi Dubbed", filter: "/hindi-dubbed/" },
-  { title: "Dual Audio", filter: "/dual-audio/" },
-  { title: "English", filter: "/english/" },
-  { title: "Ullu Originals", filter: "/ullu-originals/" },
-  { title: "HotX Originals", filter: "/hotx-originals/" },
-  { title: "Kooku", filter: "/kooku/" },
-  { title: "MoodX", filter: "/moodx/" },
-  { title: "NeonX", filter: "/neonx-originals/" },
-  { title: "Niksindian", filter: "/niksindian/" },
-  { title: "Triflicks", filter: "/triflicks/" },
-  { title: "XPrime", filter: "/xprime/" },
-];
-exports.genres = [
-  { title: "Korean", filter: "/korean/" },
-  { title: "Japanese", filter: "/japanese/" },
-  { title: "Russian", filter: "/russian/" },
-  { title: "French", filter: "/french/" },
-  { title: "Tagalog", filter: "/tagalog/" },
-  { title: "Brazzers", filter: "/by-genres/brazzers/" },
-  { title: "SexMex", filter: "/sexmex/" },
-  { title: "OnlyFans", filter: "/onlyfans/" },
-];
+// @vega-provider xprimehub
+// @vega-version 1.0.0
+"use strict";var __defProp=Object.defineProperty,__getOwnPropDesc=Object.getOwnPropertyDescriptor,__getOwnPropNames=Object.getOwnPropertyNames,__hasOwnProp=Object.prototype.hasOwnProperty,__export=(target,all)=>{for(var name in all)__defProp(target,name,{get:all[name],enumerable:!0})},__copyProps=(to,from,except,desc)=>{if(from&&"object"==typeof from||"function"==typeof from)for(let key of __getOwnPropNames(from))__hasOwnProp.call(to,key)||key===except||__defProp(to,key,{get:()=>from[key],enumerable:!(desc=__getOwnPropDesc(from,key))||desc.enumerable});return to},__toCommonJS=mod=>__copyProps(__defProp({},"__esModule",{value:!0}),mod),catalog_exports={};__export(catalog_exports,{catalog:()=>catalog,genres:()=>genres});var catalog=[{title:"Latest",filter:"/"},{title:"Hindi Dubbed",filter:"/hindi-dubbed/"},{title:"Dual Audio",filter:"/dual-audio/"},{title:"English",filter:"/english/"},{title:"Ullu Originals",filter:"/ullu-originals/"},{title:"HotX Originals",filter:"/hotx-originals/"},{title:"Kooku",filter:"/kooku/"},{title:"MoodX",filter:"/moodx/"},{title:"NeonX",filter:"/neonx-originals/"},{title:"Niksindian",filter:"/niksindian/"},{title:"Triflicks",filter:"/triflicks/"},{title:"XPrime",filter:"/xprime/"}],genres=[{title:"Korean",filter:"/korean/"},{title:"Japanese",filter:"/japanese/"},{title:"Russian",filter:"/russian/"},{title:"French",filter:"/french/"},{title:"Tagalog",filter:"/tagalog/"},{title:"Brazzers",filter:"/by-genres/brazzers/"},{title:"SexMex",filter:"/sexmex/"},{title:"OnlyFans",filter:"/onlyfans/"}];exports.catalog=catalog,exports.genres=genres;

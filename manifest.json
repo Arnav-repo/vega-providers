@@ -46,5 +46,45 @@
     "icon": "https://raw.githubusercontent.com/ArethaTv/Nehflix/main/assets/images/app_logo.png",
     "disabled": false,
     "type": "global"
+  },
+  {
+    "display_name": "AniFam",
+    "value": "anifam",
+    "version": "1.0.0",
+    "icon": "https://raw.githubusercontent.com/solo12345689/AnyFilm/main/app/src/main/res/drawable/ic_provider_anifam.png",
+    "disabled": false,
+    "type": "anime"
+  },
+  {
+    "display_name": "Castle",
+    "value": "castle",
+    "version": "1.0.0",
+    "icon": "https://raw.githubusercontent.com/solo12345689/AnyFilm/main/app/src/main/res/drawable/ic_provider_castle.png",
+    "disabled": false,
+    "type": "global"
+  },
+  {
+    "display_name": "MovieBox",
+    "value": "moviebox",
+    "version": "1.0.0",
+    "icon": "https://raw.githubusercontent.com/solo12345689/AnyFilm/main/app/src/main/res/drawable/ic_provider_moviebox.png",
+    "disabled": false,
+    "type": "global"
+  },
+  {
+    "display_name": "MX Player",
+    "value": "mxplayer",
+    "version": "1.0.0",
+    "icon": "https://raw.githubusercontent.com/solo12345689/AnyFilm/main/app/src/main/res/drawable/ic_ott_mxplayer.png",
+    "disabled": false,
+    "type": "india"
+  },
+  {
+    "display_name": "PikaShow",
+    "value": "pikashow",
+    "version": "1.0.0",
+    "icon": "https://raw.githubusercontent.com/solo12345689/AnyFilm/main/app/src/main/res/drawable/ic_ott_pikashow.jpg",
+    "disabled": false,
+    "type": "india"
   }
 ]
