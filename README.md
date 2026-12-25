@@ -1,22 +1,42 @@
-My personal providers for the Vega app
+# Vega Providers
 
-<a href="https://vega.8man.in/add-source">
-  <img width="341" height="56" alt="Click to Add Provider" src="https://github.com/user-attachments/assets/803654a2-12e4-4331-a835-cd4846e7a6ba" />
-</a>
+Personal provider repository for the **Vega** app.
+
+[![Add to Vega](https://img.shields.io/badge/Vega-Add%20Source-6366F1?style=for-the-badge)](https://vega.8man.in/add-source)
+[![Donate](https://img.shields.io/badge/Support-Donate-10B981?style=for-the-badge)](https://vega-app.in/donate)
 
 ---
 
+## Providers
 
-<a href="https://vega-app.in/donate">
-  <img width="197" height="59" alt="Click to Add Provider" src="https://github.com/user-attachments/assets/4547c759-3561-4429-bd30-3ce7913a0a69" />
-</a>
+| Provider | ID | Type | Version | Status |
+| --- | --- | --- | --- | --- |
+| FilmyFly 2.0 | `filmyfly2` | Global | `1.1.3` | Active |
+| Hicine | `hicine` | Global | `1.0.1` | Active |
+| Nehflix | `nehflix` | Global | `1.0.0` | Active |
+| Nehflix Prime | `nehflixPrime` | Global | `1.0.0` | Active |
+| FilmyFly | `filmyfly` | Global | `1.25` | Disabled |
+| XPrimeHub | `xprimehub` | Movie | `1.0.0` | Disabled |
 
+---
+
+## Development
+
+```bash
+# Install dependencies
+npm install
+
+# Build provider bundles into dist/
+npm run build
+
+# Start local dev server
+npm run dev
+```
+
+For DRM configuration, examples, and platform limits, see [DRM Streams](docs/provider-drm.md).
+
+---
 
 ## DMCA Notice
-We issue this notice to clarify that this repository operate like standard web browsers by retrieving video files from the Internet and do not, by themselves, contravene the Digital Millennium Copyright Act (17 U.S.C. §§ 1201–1205, 17 U.S.C. § 512) or other applicable law. Any content accessed through this addon is provided by third-party websites or file hosts and is not hosted, controlled, or maintained on this repository. Pursuant to the DMCA, copyright owners seeking removal of infringing material should follow the notice-and-takedown procedures set forth in 17 U.S.C. §§ 1201–1205, 17 U.S.C. § 512. If you believe any content accessed via the addon infringed intellectual property rights, please direct your complaints to the hosting websites or file hosts rather than to this repository.
 
-
-## DRM streams
-
-Providers can return `Stream.drm` for inline ClearKey or license-server DRM.
-See [DRM configuration, examples, and platform limits](docs/provider-drm.md).
+This repository operates like a standard web browser by retrieving media links from publicly available third-party websites. No media files are hosted, controlled, or maintained in this repository. All content accessed through these providers belongs to its respective owners and third-party hosts. Pursuant to the DMCA (17 U.S.C. §§ 1201–1205, 17 U.S.C. § 512), copyright owners seeking removal of infringing material should direct takedown notices to the respective hosting websites or file hosts.
