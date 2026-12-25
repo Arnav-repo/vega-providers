@@ -1,5 +1,5 @@
 import { Post, ProviderContext } from "../types";
-import { getBaseUrl } from "../getBaseUrl";
+import { getKmBaseUrl } from "./baseUrl";
 import { throwProviderError } from "../providerErrors";
 
 const defaultHeaders = {
@@ -30,7 +30,11 @@ async function getWithWAF(
         waitForCookie: "cf_clearance",
       });
       return await axios.get(url, {
-        headers: { ...headers, Referer: baseUrl, Cookie: wafResult.cookie },
+        headers: {
+          ...headers,
+          Referer: baseUrl,
+          Cookie: wafResult.cookies || wafResult.cookie,
+        },
       });
     }
     throw error;
@@ -88,7 +92,7 @@ async function fetchPosts({
   providerContext: ProviderContext;
 }): Promise<Post[]> {
   try {
-    const baseUrl = await getBaseUrl("kmmovies");
+    const baseUrl = await getKmBaseUrl();
     console.log("KM Movies baseUrl:", baseUrl);
     let url: string;
 
@@ -162,7 +166,10 @@ async function fetchPosts({
     });
 
     return catalog.slice(0, 100);
-  } catch (err) {
+  } catch (err: any) {
+    if (page > 1 && err?.response?.status === 404) {
+      return [];
+    }
     throwProviderError(
       "KMMovies",
       query && query.trim() ? "search posts" : "posts",

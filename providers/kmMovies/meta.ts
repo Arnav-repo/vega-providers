@@ -1,6 +1,6 @@
 import { formatSeasonLinks } from "../formatSeasonLinks";
 import { Info, Link, ProviderContext } from "../types";
-import { getBaseUrl } from "../getBaseUrl";
+import { getKmBaseUrl } from "./baseUrl";
 import { throwProviderError } from "../providerErrors";
 import {
   addCinemetaContext,
@@ -167,7 +167,7 @@ export const getMeta = async function ({
   try {
     const { axios, cheerio, openWebView, commonHeaders } = providerContext;
     const reqHeaders = { ...kmmHeaders, ...(commonHeaders || {}) };
-    const baseUrl = await getBaseUrl("kmmovies");
+    const baseUrl = await getKmBaseUrl();
     const pageUrl = resolvePostUrl(link, baseUrl);
     const res = await getWithWAF(pageUrl, axios, openWebView, reqHeaders);
     const html = String(res.data || "");
