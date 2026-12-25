@@ -38,5 +38,13 @@
     "icon": "https://kmmovies.homes/wp-content/uploads/2026/02/cropped-favicon-192x192.png",
     "disabled": false,
     "type": "global"
+  },
+  {
+    "display_name": "Nehflix",
+    "value": "nehflix",
+    "version": "1.0.0",
+    "icon": "https://raw.githubusercontent.com/ArethaTv/Nehflix/main/assets/images/app_logo.png",
+    "disabled": false,
+    "type": "global"
   }
 ]
