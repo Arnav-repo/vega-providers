@@ -5,6 +5,8 @@ Personal provider repository for the **Vega** app.
 [![Add to Vega]
 (https://github.com/Arnav-repo/vega-providers)
 
+short name: Arnav-repo
+
 ---
 
 ## Providers
