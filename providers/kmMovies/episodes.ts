@@ -16,6 +16,37 @@ const headers = {
   "Cache-Control": "no-cache",
 };
 
+async function getWithWAF(
+  url: string,
+  axios: any,
+  openWebView: any,
+  reqHeaders: Record<string, string>,
+): Promise<any> {
+  const baseUrl = url.split("/").slice(0, 3).join("/");
+  try {
+    return await axios.get(url, {
+      headers: { ...reqHeaders, Referer: baseUrl },
+    });
+  } catch (error: any) {
+    if (error.response?.status === 403 && openWebView) {
+      const wafResult = await openWebView(baseUrl, {
+        title: "Solve the captcha below and click done",
+        description: "Required to bypass anti-bot protection.",
+        headers: { ...reqHeaders, Referer: baseUrl },
+        waitForCookie: "cf_clearance",
+      });
+      return await axios.get(url, {
+        headers: {
+          ...reqHeaders,
+          Referer: baseUrl,
+          Cookie: wafResult.cookies || wafResult.cookie,
+        },
+      });
+    }
+    throw error;
+  }
+}
+
 export const getEpisodes = async function ({
   url,
   providerContext,
@@ -24,9 +55,14 @@ export const getEpisodes = async function ({
   providerContext: ProviderContext;
 }): Promise<EpisodeLink[]> {
   try {
-    const { axios, cheerio } = providerContext;
+    const { axios, cheerio, openWebView } = providerContext;
     const context = readCinemetaContext(url);
-    const res = await axios.get(context.requestUrl, { headers });
+    const res = await getWithWAF(
+      context.requestUrl,
+      axios,
+      openWebView,
+      headers,
+    );
     const $ = cheerio.load(res.data);
     const episodes: EpisodeLink[] = [];
 
