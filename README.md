@@ -16,7 +16,7 @@ Personal provider repository for the **Vega** app.
 Add this repository in **Vega App → Settings → Providers→ Add Source** using either:
 
 - **Short Name:** `Arnav-repo`
-- **Repository URL:** `https://github.com/Arnav-repo/vega-providers`
+- **Repository URL:** ```https://github.com/Arnav-repo/vega-providers```
 
 ---
 
