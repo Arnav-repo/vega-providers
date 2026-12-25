@@ -1,11 +1,22 @@
+<div align="center">
+
 # Vega Providers
 
 Personal provider repository for the **Vega** app.
 
-[![Add to Vega]
-(https://github.com/Arnav-repo/vega-providers)
+[![Vega Source](https://img.shields.io/badge/Vega-Provider%20Source-6366F1?style=for-the-badge)](https://github.com/Arnav-repo/vega-providers)
+[![Active Providers](https://img.shields.io/badge/Active-4%20Providers-10B981?style=for-the-badge)](#-providers)
 
-short name: Arnav-repo
+</div>
+
+---
+
+## Quick Add
+
+Add this repository in **Vega App → Settings → Extensions → Add Source** using either:
+
+- **Short Name:** `Arnav-repo`
+- **Repository URL:** `https://github.com/Arnav-repo/vega-providers`
 
 ---
 
@@ -13,26 +24,21 @@ short name: Arnav-repo
 
 | Provider | ID | Type | Version | Status |
 | --- | --- | --- | --- | --- |
-| FilmyFly 2.0 | `filmyfly2` | Global | `1.1.3` | Active |
-| Hicine | `hicine` | Global | `1.0.1` | Active |
-| Nehflix | `nehflix` | Global | `1.0.0` | Active |
-| Nehflix Prime | `nehflixPrime` | Global | `1.0.0` | Active |
-| FilmyFly | `filmyfly` | Global | `1.25` | Disabled |
-| XPrimeHub | `xprimehub` | Movie | `1.0.0` | Disabled |
+| **FilmyFly 2.0** | `filmyfly2` | Global | `1.1.3` | 🟢 Active |
+| **Hicine** | `hicine` | Global | `1.0.1` | 🟢 Active |
+| **Nehflix** | `nehflix` | Global | `1.0.0` | 🟢 Active |
+| **Nehflix Prime** | `nehflixPrime` | Global | `1.0.0` | 🟢 Active |
+| **FilmyFly** | `filmyfly` | Global | `1.25` | ⚪ Disabled |
+| **XPrimeHub** | `xprimehub` | Movie | `1.0.0` | ⚪ Disabled |
 
 ---
 
 ## Development
 
 ```bash
-# Install dependencies
-npm install
-
-# Build provider bundles into dist/
-npm run build
-
-# Start local dev server
-npm run dev
+npm install      # Install dependencies
+npm run build    # Bundle providers into dist/
+npm run dev      # Start local dev server
 ```
 
 For DRM configuration, examples, and platform limits, see [DRM Streams](docs/provider-drm.md).
