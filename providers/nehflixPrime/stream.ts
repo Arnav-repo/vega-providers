@@ -2,6 +2,24 @@ import { ProviderContext, Stream, TextTracks } from "../types";
 import { netMirrorGetStream } from "../netMirrorCommon";
 import { getNehflixPrimeConfig, NEHFLIX_UA } from "./api";
 
+const MOBILE_UA =
+  "Mozilla/5.0 (Linux; Android 13; Pixel 5 Build/TQ3A.230901.001; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/144.0.7559.132 Safari/537.36 /OS.Gatu v3.0";
+const MOBILE_HLS_BASE = "https://net52.cc";
+
+async function isPlayableM3u8(
+  axios: ProviderContext["axios"],
+  url: string,
+  headers: Record<string, string>,
+  signal?: AbortSignal
+): Promise<boolean> {
+  try {
+    const res = await axios.get(url, { headers, signal, timeout: 6000 });
+    return typeof res.data === "string" && res.data.includes("#EXTM3U");
+  } catch {
+    return false;
+  }
+}
+
 export const getStream = async function ({
   link,
   type,
@@ -21,6 +39,8 @@ export const getStream = async function ({
   const title = parts[2] ? decodeURIComponent(parts[2]) : "";
   if (!id) return [];
 
+  let collectedSubtitles: TextTracks = [];
+
   try {
     const { baseUrl, cookie, headers } =
       await getNehflixPrimeConfig(providerContext);
@@ -32,7 +52,6 @@ export const getStream = async function ({
 
     const items = Array.isArray(res.data) ? res.data : [];
     const streams: Stream[] = [];
-    let hasInvalidToken = false;
 
     for (const item of items) {
       const subtitles: TextTracks = [];
@@ -53,15 +72,14 @@ export const getStream = async function ({
           }
         }
       }
+      if (subtitles.length > 0 && collectedSubtitles.length === 0) {
+        collectedSubtitles = subtitles;
+      }
 
       const sources = Array.isArray(item?.sources) ? item.sources : [];
       for (const src of sources) {
         const file = String(src?.file || "");
-        if (!file) continue;
-        if (file.includes("in=unknown::gs")) {
-          hasInvalidToken = true;
-          continue;
-        }
+        if (!file || file.includes("in=unknown::gs")) continue;
         const streamUrl = file.startsWith("http")
           ? file
           : `${baseUrl}${file.startsWith("/") ? "" : "/"}${file}`;
@@ -91,23 +109,53 @@ export const getStream = async function ({
       }
     }
 
-    if (streams.length > 0) {
+    if (
+      streams.length > 0 &&
+      (await isPlayableM3u8(axios, streams[0].link, streams[0].headers, signal))
+    ) {
       return streams;
     }
 
-    if (hasInvalidToken || streams.length === 0) {
-      const allowFallback =
-        (await kvStore?.get<boolean>("fallbackToNetMirror")) ?? true;
-      if (allowFallback) {
-        return await netMirrorGetStream({
-          id,
-          type,
-          prefix: "pv",
-          signal,
-          providerContext,
-          isDownload,
-        });
+    const allowFallback =
+      (await kvStore?.get<boolean>("fallbackToNetMirror")) ?? true;
+    if (allowFallback) {
+      const mobileUrl = `${MOBILE_HLS_BASE}/mobile/pv/hls/${id}.m3u8`;
+      const mobileHeaders = {
+        "User-Agent": MOBILE_UA,
+        Referer: `${MOBILE_HLS_BASE}/home`,
+        Origin: MOBILE_HLS_BASE,
+        Accept: "application/json, text/plain, */*",
+        Cookie: "hd=on; ott=pv",
+      };
+      if (await isPlayableM3u8(axios, mobileUrl, mobileHeaders, signal)) {
+        return [
+          {
+            server: "Nehflix Prime HLS",
+            link: mobileUrl,
+            type: "m3u8",
+            quality: "1080",
+            subtitles:
+              collectedSubtitles.length > 0 ? collectedSubtitles : undefined,
+            headers: mobileHeaders,
+          },
+        ];
       }
+
+      const nmStreams = await netMirrorGetStream({
+        id,
+        type,
+        prefix: "pv",
+        signal,
+        providerContext,
+        isDownload,
+      });
+      if (nmStreams.length > 0 && collectedSubtitles.length > 0) {
+        return nmStreams.map((s) => ({
+          ...s,
+          subtitles: s.subtitles?.length ? s.subtitles : collectedSubtitles,
+        }));
+      }
+      return nmStreams;
     }
   } catch (err) {
     console.error("nehflixPrime getStream error:", err);
