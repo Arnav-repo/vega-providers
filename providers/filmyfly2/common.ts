@@ -279,3 +279,122 @@ export async function fetchWithVddos(
     cookie: headers.Cookie || "",
   };
 }
+
+export interface QualityItem {
+  href: string;
+  rawText: string;
+  episode?: number;
+}
+
+export function qualitySortWeight(label: string): number {
+  const s = String(label || "").toLowerCase();
+  if (s.includes("360p")) return 10;
+  if (s.includes("480p")) return 20;
+  if (s.includes("720p")) return 30 + (s.includes("hevc") ? 0 : 1);
+  if (s.includes("1080p")) return 40 + (s.includes("hevc") ? 0 : 1);
+  if (s.includes("2160p") || s.includes("4k")) return 50;
+  return 60;
+}
+
+export function formatQualityLabel(
+  rawText: string,
+  href: string,
+  index: number,
+): string {
+  let label = decodeHtml(rawText)
+    .replace(/[{}]/g, "")
+    .replace(/download\s*(now|link|file|here)?/gi, "")
+    .replace(/(\d{3,4}p|4k)-([a-z0-9]+)/gi, "$1 $2")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  const sizeMatch = label.match(
+    /[\[\(]?\s*(\d+(?:\.\d+)?\s*(?:MB|GB))\s*[\]\)]?/i,
+  );
+  if (sizeMatch) {
+    const cleanSize = sizeMatch[1].replace(/\s+/g, "").toUpperCase();
+    label = label.replace(sizeMatch[0], "").replace(/\s+/g, " ").trim();
+    label = label
+      ? `${label} [${cleanSize}]`
+      : `Stream ${index + 1} [${cleanSize}]`;
+  }
+
+  if (!label) {
+    label = /hubcloud/i.test(href)
+      ? `HubCloud ${index + 1}`
+      : `Stream ${index + 1}`;
+  }
+  return label;
+}
+
+export function getQualityGroupName(rawText: string, href: string): string {
+  const clean = decodeHtml(rawText)
+    .replace(/[{}]/g, "")
+    .replace(/download\s*(now|link|file|here)?/gi, "")
+    .replace(/[\[\(]?\s*\d+(?:\.\d+)?\s*(?:MB|GB)\s*[\]\)]?/gi, "")
+    .replace(/(\d{3,4}p|4k)-([a-z0-9]+)/gi, "$1 $2")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (clean) return clean;
+  return /hubcloud/i.test(href) ? "HubCloud" : "HD";
+}
+
+export function extractQualityItems(
+  html: string,
+  currentUrl: string,
+): QualityItem[] {
+  const src = String(html || "");
+  const anchorRe = /<a[^>]+href=["'](https?:\/\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+  const epRegex = /\b(?:ep(?:isode)?|e)\s*[-:.]?\s*0*(\d{1,3})\b/i;
+
+  const primary: QualityItem[] = [];
+  const secondary: QualityItem[] = [];
+  const seen = new Set<string>();
+
+  let lastEnd = 0;
+  let currentEpisode: number | undefined;
+  let m: RegExpExecArray | null;
+
+  while ((m = anchorRe.exec(src)) !== null) {
+    const between = src
+      .slice(lastEnd, m.index)
+      .replace(/<[^>]+>/g, " ")
+      .replace(/\s+/g, " ");
+    lastEnd = anchorRe.lastIndex;
+
+    const betweenEp = between.match(epRegex);
+    if (betweenEp) {
+      currentEpisode = parseInt(betweenEp[1], 10);
+    }
+
+    const href = m[1].replace(/&amp;/g, "&").trim();
+    const text = m[2].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+
+    if (
+      !href ||
+      seen.has(href) ||
+      href === currentUrl ||
+      /fffast\.filesdl\.in|zdownload\.php|fast_auto_dl\.php|t\.me|telegram|whatsapp|instagram|facebook|youtube|twitter|login\.html|policy\.html|dmca\.html|contact\.html/i.test(
+        href,
+      )
+    ) {
+      continue;
+    }
+
+    const textEp = text.match(epRegex);
+    const episode = textEp ? parseInt(textEp[1], 10) : currentEpisode;
+
+    if (/filesdl|hubcloud/i.test(href)) {
+      seen.add(href);
+      primary.push({ href, rawText: text, episode });
+    } else if (
+      /linkmake\.in\/view\//i.test(href) ||
+      /drive|gdflix|filepress/i.test(href)
+    ) {
+      seen.add(href);
+      secondary.push({ href, rawText: text, episode });
+    }
+  }
+
+  return [...primary, ...secondary];
+}

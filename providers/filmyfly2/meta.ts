@@ -3,96 +3,13 @@ import {
   BASE_URL,
   cleanPosterUrl,
   decodeHtml,
+  extractQualityItems,
   fetchWithVddos,
+  formatQualityLabel,
+  getQualityGroupName,
+  qualitySortWeight,
   resolveUrl,
 } from "./common";
-
-interface QualityItem {
-  href: string;
-  rawText: string;
-}
-
-function qualitySortWeight(label: string): number {
-  const s = String(label || "").toLowerCase();
-  if (s.includes("360p")) return 10;
-  if (s.includes("480p")) return 20;
-  if (s.includes("720p")) return 30 + (s.includes("hevc") ? 0 : 1);
-  if (s.includes("1080p")) return 40 + (s.includes("hevc") ? 0 : 1);
-  if (s.includes("2160p") || s.includes("4k")) return 50;
-  return 60;
-}
-
-function formatQualityLabel(
-  rawText: string,
-  href: string,
-  index: number,
-): string {
-  let label = decodeHtml(rawText)
-    .replace(/[{}]/g, "")
-    .replace(/download\s*(now|link|file|here)?/gi, "")
-    .replace(/(\d{3,4}p|4k)-([a-z0-9]+)/gi, "$1 $2")
-    .replace(/\s+/g, " ")
-    .trim();
-
-  const sizeMatch = label.match(
-    /[\[\(]?\s*(\d+(?:\.\d+)?\s*(?:MB|GB))\s*[\]\)]?/i,
-  );
-  if (sizeMatch) {
-    const cleanSize = sizeMatch[1].replace(/\s+/g, "").toUpperCase();
-    label = label.replace(sizeMatch[0], "").replace(/\s+/g, " ").trim();
-    label = label
-      ? `${label} [${cleanSize}]`
-      : `Stream ${index + 1} [${cleanSize}]`;
-  }
-
-  if (!label) {
-    label = /hubcloud/i.test(href)
-      ? `HubCloud ${index + 1}`
-      : `Stream ${index + 1}`;
-  }
-  return label;
-}
-
-function extractQualityItems(html: string, currentUrl: string): QualityItem[] {
-  const hrefMatches = [
-    ...String(html || "").matchAll(
-      /<a[^>]+href=["'](https?:\/\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi,
-    ),
-  ];
-
-  const primary: QualityItem[] = [];
-  const secondary: QualityItem[] = [];
-  const seen = new Set<string>();
-
-  for (const m of hrefMatches) {
-    const href = m[1].replace(/&amp;/g, "&").trim();
-    const text = m[2].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-
-    if (
-      !href ||
-      seen.has(href) ||
-      href === currentUrl ||
-      /fffast\.filesdl\.in|zdownload\.php|t\.me|telegram|whatsapp|instagram|facebook|youtube|twitter|login\.html|policy\.html|dmca\.html|contact\.html/i.test(
-        href,
-      )
-    ) {
-      continue;
-    }
-
-    if (/filesdl|hubcloud/i.test(href)) {
-      seen.add(href);
-      primary.push({ href, rawText: text });
-    } else if (
-      /linkmake\.in\/view\//i.test(href) ||
-      /drive|gdflix|filepress/i.test(href)
-    ) {
-      seen.add(href);
-      secondary.push({ href, rawText: text });
-    }
-  }
-
-  return [...primary, ...secondary];
-}
 
 export const getMeta = async function ({
   link,
@@ -177,46 +94,29 @@ export const getMeta = async function ({
       }
 
       if (items.length > 0) {
-        const epRegex = /\b(?:ep(?:isode)?|e)\s*0*(\d{1,3})\b/i;
-        const epItems = items.filter((it) => epRegex.test(it.rawText));
+        const distinctEpisodes = new Set(
+          items
+            .map((it) => it.episode)
+            .filter((ep): ep is number => typeof ep === "number"),
+        );
 
-        if (isSeries && epItems.length >= 2) {
-          const grouped = new Map<string, QualityItem[]>();
+        if (isSeries && distinctEpisodes.size >= 2) {
+          const qualityGroups = new Map<string, string>();
           for (const it of items) {
-            const m = it.rawText.match(epRegex);
-            const epKey = m ? `Episode ${parseInt(m[1], 10)}` : "Complete Pack";
-            if (!grouped.has(epKey)) grouped.set(epKey, []);
-            grouped.get(epKey)!.push(it);
+            const qName = getQualityGroupName(it.rawText, it.href);
+            if (!qualityGroups.has(qName)) {
+              qualityGroups.set(qName, `${refererForItems}|${qName}`);
+            }
           }
 
-          for (const [epTitle, epList] of grouped.entries()) {
-            const formatted = epList
-              .map((item, idx) => ({
-                label: formatQualityLabel(item.rawText, item.href, idx),
-                href: item.href,
-              }))
-              .sort(
-                (a, b) =>
-                  qualitySortWeight(a.label) - qualitySortWeight(b.label),
-              );
+          const sortedGroups = Array.from(qualityGroups.entries()).sort(
+            (a, b) => qualitySortWeight(a[0]) - qualitySortWeight(b[0]),
+          );
 
-            const packed = formatted
-              .slice(0, 6)
-              .map((x) => `${x.href}::${x.label}`)
-              .join(";;");
-
+          for (const [qTitle, episodesLink] of sortedGroups) {
             linkList.push({
-              title: epTitle,
-              directLinks: [
-                {
-                  title: "Auto ⚡",
-                  link: `auto|${refererForItems}|${packed}`,
-                },
-                ...formatted.map((x) => ({
-                  title: x.label,
-                  link: `${x.href}|${refererForItems}|${x.label}`,
-                })),
-              ],
+              title: qTitle,
+              episodesLink,
             });
           }
         } else {
