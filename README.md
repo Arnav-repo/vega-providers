@@ -1,11 +1,11 @@
 <div align="center">
 
-# Vega Providers
+# Vega Providers (NSFW)
 
-Personal provider repository for the **Vega** app.
+Personal NSFW provider repository for the **Vega** app.
 
 [![Vega Source](https://img.shields.io/badge/Vega-Provider%20Source-6366F1?style=for-the-badge)](https://github.com/Arnav-repo/vega-providers)
-[![Active Providers](https://img.shields.io/badge/Active-8%20Providers-10B981?style=for-the-badge)](#-providers)
+[![Active Providers](https://img.shields.io/badge/Active-1%20Provider-10B981?style=for-the-badge)](#-providers)
 
 </div>
 
@@ -24,17 +24,7 @@ Add this repository in **Vega App → Settings → Providers → Add Source** us
 
 | Provider | ID | Type | Version | Status |
 | --- | --- | --- | --- | --- |
-| **FilmyFly 2.0** | `filmyfly2` | Global | `1.1.4` | 🟢 Active |
-| **XPrimeHub** | `xprimehub` | Movie | `1.1.0` | 🟢 Active |
-| **Hicine** | `hicine` | Global | `1.0.1` | 🟢 Active |
-| **Nehflix** | `nehflix` | Global | `1.0.0` | 🟢 Active* |
-| **Nehflix Prime** | `nehflixPrime` | Global | `1.0.0` | 🟢 Active* |
-| **Castle** | `castle` | Global | `1.0.0` | 🟢 Active* |
-| **MovieArnav** | `moviearnav` | Global | `1.0.0` | 🟢 Active |
-| **CNCVerse** | `cncverse` | Global | `1.10` | 🟢 Active |
-| **FilmyFly** | `filmyfly` | Global | `1.25` | ⚪ Disabled |
-
-<sub>*Listed as enabled in <code>manifest.json</code>, but no compiled bundle is currently in <code>dist/</code>.</sub>
+| **xHamster** | `xhamster` | Global (18+ NSFW) | `1.0.0` | 🟢 Active |
 
 ---
 
@@ -45,8 +35,6 @@ npm install      # Install dependencies
 npm run build    # Bundle providers into dist/
 npm run dev      # Start local dev server
 ```
-
-For DRM configuration, examples, and platform limits, see [DRM Streams](docs/provider-drm.md).
 
 ---
 

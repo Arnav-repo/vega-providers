@@ -1,43 +1,10 @@
 [
   {
-    "display_name": "FilmyFly 2.0",
-    "value": "filmyfly2",
-    "version": "1.1.4",
-    "icon": "https://img.iwebp.store/images/afaa901b76bc48d57a346319423035dd384208.webp",
-    "disabled": false,
-    "type": "global"
-  },
-  {
-    "display_name": "XPrimeHub",
-    "value": "xprimehub",
-    "version": "1.1.0",
-    "icon": "https://xprimehub.rest/wp-content/uploads/2026/04/cropped-icon-192x192.png",
-    "disabled": false,
-    "type": "movie"
-  },
-  {
-    "display_name": "Hicine",
-    "value": "hicine",
-    "version": "1.0.1",
-    "icon": "https://hicine.one/favicon.svg",
-    "disabled": false,
-    "type": "global"
-  },
-  {
-    "display_name": "MovieArnav",
-    "value": "moviearnav",
+    "display_name": "xHamster",
+    "value": "xhamster",
     "version": "1.0.0",
-    "icon": "https://movieboxhd.net/favicon.ico",
+    "icon": "https://static-ah.xhcdn.com/xh-desktop/images/favicon/favicon-v2-192x192.png?v=1",
     "disabled": false,
     "type": "global"
-  },
-  {
-    "display_name": "CNCVerse",
-    "value": "cncverse",
-    "version": "1.10",
-    "icon": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/cncverse.png",
-    "disabled": false,
-    "type": "global",
-    "hasSettings": true
   }
 ]
