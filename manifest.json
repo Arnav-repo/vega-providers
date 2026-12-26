@@ -1,13 +1,5 @@
 [
   {
-    "display_name": "FilmyFly",
-    "value": "filmyfly",
-    "version": "1.25",
-    "icon": "https://img.iwebp.store/images/afaa901b76bc48d57a346319423035dd384208.webp",
-    "disabled": true,
-    "type": "global"
-  },
-  {
     "display_name": "FilmyFly 2.0",
     "value": "filmyfly2",
     "version": "1.1.4",
@@ -28,30 +20,6 @@
     "value": "hicine",
     "version": "1.0.1",
     "icon": "https://hicine.one/favicon.svg",
-    "disabled": false,
-    "type": "global"
-  },
-  {
-    "display_name": "Nehflix",
-    "value": "nehflix",
-    "version": "1.0.0",
-    "icon": "https://raw.githubusercontent.com/ArethaTv/Nehflix/main/assets/images/app_logo.png",
-    "disabled": false,
-    "type": "global"
-  },
-  {
-    "display_name": "Nehflix Prime",
-    "value": "nehflixPrime",
-    "version": "1.0.0",
-    "icon": "https://raw.githubusercontent.com/ArethaTv/Nehflix/main/assets/images/app_logo.png",
-    "disabled": false,
-    "type": "global"
-  },
-  {
-    "display_name": "Castle",
-    "value": "castle",
-    "version": "1.0.0",
-    "icon": "https://raw.githubusercontent.com/solo12345689/AnyFilm/main/app/src/main/res/drawable/ic_provider_castle.png",
     "disabled": false,
     "type": "global"
   },
