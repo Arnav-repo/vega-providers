@@ -6,5 +6,13 @@
     "icon": "https://static-ah.xhcdn.com/xh-desktop/images/favicon/favicon-v2-192x192.png?v=1",
     "disabled": false,
     "type": "global"
+  },
+  {
+    "display_name": "Pornhub",
+    "value": "pornhub",
+    "version": "1.0.0",
+    "icon": "https://ei.phncdn.com/www-static/favicon.ico",
+    "disabled": false,
+    "type": "global"
   }
 ]
