@@ -23,7 +23,9 @@ function parsePostsFromHtml(
   const posts: Post[] = [];
   const seen = new Set<string>();
 
-  $("li.pcVideoListItem, li.videoblock, div.videoblock").each((_, el) => {
+  $(
+    "li.pcVideoListItem, li.videoblock, div.videoblock, div.videoWrapper, li.videoListItem, div.videoBox",
+  ).each((_, el) => {
     const $el = $(el);
     const anchor = $el.find('a[href*="view_video.php"]').first();
     const rawHref = anchor.attr("href") || "";
@@ -32,7 +34,9 @@ function parsePostsFromHtml(
     const link = toAbsoluteUrl(rawHref);
     if (!link || seen.has(link)) return;
 
-    const titleEl = $el.find(".title a, span.title a").first();
+    const titleEl = $el
+      .find("a.thumbnailTitle, .title a, span.title a")
+      .first();
     const rawTitle =
       anchor.attr("title") ||
       titleEl.attr("title") ||
@@ -48,6 +52,7 @@ function parsePostsFromHtml(
       imgEl.attr("data-thumb_url") ||
       imgEl.attr("data-image") ||
       imgEl.attr("src") ||
+      anchor.attr("data-poster") ||
       "";
     const image = toAbsoluteUrl(rawImage);
     if (!image || image.startsWith("data:")) return;
@@ -63,7 +68,9 @@ function parsePostsFromHtml(
 
     const mediabook =
       imgEl.attr("data-mediabook") ||
+      anchor.attr("data-webm") ||
       $el.find("[data-mediabook]").first().attr("data-mediabook") ||
+      $el.find("[data-webm]").first().attr("data-webm") ||
       "";
     if (mediabook) {
       post.preview = {
