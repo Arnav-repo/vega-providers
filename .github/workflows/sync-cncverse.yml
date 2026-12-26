@@ -20,12 +20,8 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 20
-          cache: npm
 
-      - name: Install dependencies
-        run: npm ci || npm install
-
-      - name: Sync CNCVerse from Zenda-Cross/vega-providers
+      - name: Sync CNCVerse verbatim from Zenda-Cross/vega-providers
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node .github/scripts/sync-cncverse.js
@@ -41,5 +37,5 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add providers/cncverse providers/tracking.ts dist/cncverse manifest.json README.md .github/cncverse-upstream.json
-          git commit -m "chore(cncverse): sync upstream v${VERSION} [skip ci]"
+          git commit -m "chore(cncverse): sync verbatim upstream v${VERSION} [skip ci]"
           git push

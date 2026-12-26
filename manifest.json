@@ -34,7 +34,7 @@
   {
     "display_name": "CNCVerse",
     "value": "cncverse",
-    "version": "1.10.2",
+    "version": "1.10",
     "icon": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/cncverse.png",
     "disabled": false,
     "type": "global",

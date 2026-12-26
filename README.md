@@ -31,7 +31,7 @@ Add this repository in **Vega App → Settings → Providers → Add Source** us
 | **Nehflix Prime** | `nehflixPrime` | Global | `1.0.0` | 🟢 Active* |
 | **Castle** | `castle` | Global | `1.0.0` | 🟢 Active* |
 | **MovieArnav** | `moviearnav` | Global | `1.0.0` | 🟢 Active |
-| **CNCVerse** | `cncverse` | Global | `1.10.2` | 🟢 Active |
+| **CNCVerse** | `cncverse` | Global | `1.10` | 🟢 Active |
 | **FilmyFly** | `filmyfly` | Global | `1.25` | ⚪ Disabled |
 
 <sub>*Listed as enabled in <code>manifest.json</code>, but no compiled bundle is currently in <code>dist/</code>.</sub>

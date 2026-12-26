@@ -208,59 +208,7 @@ export function normalizeBridge(value: unknown): string {
   return /^https?:\/\/[^/]+(\/.*)?$/i.test(base) ? base : "";
 }
 
-const DOMAINS_CONFIG_URL =
-  "https://raw.githubusercontent.com/Arnav-repo/vega-providers/refs/heads/main/domains.json";
-const DEFAULT_BRIDGE_URL =
-  "https://cncverse.dpdns.org/u/p_jghukn3awebn/manifest.json";
-const REMOTE_URL_KEY = "cncverse_cached_remote_url";
-const REMOTE_URL_TTL = 10 * 60 * 1000;
-let remoteUrlCache: { t: number; url: string } | null = null;
-let remoteUrlPromise: Promise<string> | null = null;
-
-async function resolveDefaultBridge(providerContext: ProviderContext): Promise<string> {
-  if (remoteUrlCache && Date.now() - remoteUrlCache.t < REMOTE_URL_TTL) {
-    return remoteUrlCache.url;
-  }
-  if (remoteUrlPromise) return remoteUrlPromise;
-  remoteUrlPromise = (async () => {
-    try {
-      const response = await providerContext.axios.get(DOMAINS_CONFIG_URL, {
-        headers: { Accept: "application/json" },
-        timeout: 4000,
-      });
-      const data = toObject(response?.data);
-      const url = normalizeBridge(data?.cncverse);
-      if (url && url.indexOf("REPLACE_WITH_YOUR_PROFILE_ID") === -1) {
-        remoteUrlCache = { t: Date.now(), url };
-        try {
-          await providerContext.kvStore?.set(REMOTE_URL_KEY, url);
-        } catch {
-          // cache is optional
-        }
-        return url;
-      }
-    } catch {
-      // fall through to cached URL or built-in default
-    }
-    try {
-      const cached = normalizeBridge(await providerContext.kvStore?.get<string>(REMOTE_URL_KEY));
-      if (cached && cached.indexOf("REPLACE_WITH_YOUR_PROFILE_ID") === -1) {
-        remoteUrlCache = { t: Date.now(), url: cached };
-        return cached;
-      }
-    } catch {
-      // fall through to built-in default
-    }
-    const fallback = normalizeBridge(DEFAULT_BRIDGE_URL);
-    remoteUrlCache = { t: Date.now(), url: fallback };
-    return fallback;
-  })().finally(() => {
-    remoteUrlPromise = null;
-  });
-  return remoteUrlPromise;
-}
-
-/** User setting override, or owner-controlled domains.json / pre-added default URL. */
+/** The bridge base URL saved in settings, or "" until the user sets one. */
 export async function getBridge(providerContext: ProviderContext): Promise<string> {
   let custom: unknown = "";
   try {
@@ -268,7 +216,7 @@ export async function getBridge(providerContext: ProviderContext): Promise<strin
   } catch {
     custom = "";
   }
-  return normalizeBridge(custom) || resolveDefaultBridge(providerContext);
+  return normalizeBridge(custom);
 }
 
 /** Reads one saved setting, falling back when unset or unavailable. */
@@ -626,10 +574,9 @@ export async function bridgeCatalogs(
   signal?: AbortSignal,
   timeout = 30000,
 ): Promise<BridgeCatalog[]> {
-  const base = await getBridge(providerContext);
   try {
-    const cached = await providerContext.kvStore?.get<{ base?: string; t: number; list: BridgeCatalog[] }>(MANIFEST_KEY);
-    if (cached?.base === base && cached?.list?.length && Date.now() - (cached.t || 0) < MANIFEST_TTL) return cached.list;
+    const cached = await providerContext.kvStore?.get<{ t: number; list: BridgeCatalog[] }>(MANIFEST_KEY);
+    if (cached?.list?.length && Date.now() - (cached.t || 0) < MANIFEST_TTL) return cached.list;
   } catch {
     // fall through to the network
   }
@@ -639,7 +586,7 @@ export async function bridgeCatalogs(
     .map((item: any) => ({ type: item.type, id: item.id, name: String(item.name || item.id) }));
   if (!list.length) throw new Error("CNCVerse: the bridge answered but exposes no catalogs");
   try {
-    await providerContext.kvStore?.set(MANIFEST_KEY, { base, t: Date.now(), list });
+    await providerContext.kvStore?.set(MANIFEST_KEY, { t: Date.now(), list });
   } catch {
     // cache is optional
   }
