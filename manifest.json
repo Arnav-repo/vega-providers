@@ -62,5 +62,13 @@
     "icon": "https://movieboxhd.net/favicon.ico",
     "disabled": false,
     "type": "global"
+  },
+  {
+    "display_name": "CNCVerse",
+    "value": "cncverse",
+    "version": "1.0.0",
+    "icon": "https://cncverse.dpdns.org/icon-192.png",
+    "disabled": false,
+    "type": "global"
   }
 ]

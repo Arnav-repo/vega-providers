@@ -1,0 +1,31 @@
+export const catalog = [
+  { title: "All (Featured)", filter: "smart:all" },
+  { title: "Movies", filter: "smart:movie" },
+  { title: "Series", filter: "smart:series" },
+  { title: "Anime", filter: "smart:anime" },
+  { title: "Live TV & Sports", filter: "smart:tv" },
+  { title: "Other", filter: "smart:other" },
+];
+
+export const genres = [
+  { title: "Action", filter: "genre:Action" },
+  { title: "Comedy", filter: "genre:Comedy" },
+  { title: "Drama", filter: "genre:Drama" },
+  { title: "Horror", filter: "genre:Horror" },
+  { title: "Romance", filter: "genre:Romance" },
+  { title: "Sci-Fi", filter: "genre:Sci-Fi" },
+  { title: "Thriller", filter: "genre:Thriller" },
+  { title: "Animation", filter: "genre:Animation" },
+  { title: "Crime", filter: "genre:Crime" },
+  { title: "Fantasy", filter: "genre:Fantasy" },
+  { title: "Mystery", filter: "genre:Mystery" },
+  { title: "Documentary", filter: "genre:Documentary" },
+  { title: "Family", filter: "genre:Family" },
+  { title: "Hindi", filter: "genre:Hindi" },
+  { title: "English", filter: "genre:English" },
+  { title: "Tamil", filter: "genre:Tamil" },
+  { title: "Telugu", filter: "genre:Telugu" },
+  { title: "Malayalam", filter: "genre:Malayalam" },
+  { title: "Korean", filter: "genre:Korean" },
+  { title: "Japanese", filter: "genre:Japanese" },
+];
