@@ -66,9 +66,10 @@
   {
     "display_name": "CNCVerse",
     "value": "cncverse",
-    "version": "1.0.0",
-    "icon": "https://cncverse.dpdns.org/icon-192.png",
+    "version": "1.10.1",
+    "icon": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/cncverse.png",
     "disabled": false,
-    "type": "global"
+    "type": "global",
+    "hasSettings": true
   }
 ]

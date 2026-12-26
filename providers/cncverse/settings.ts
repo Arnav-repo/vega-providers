@@ -1,62 +1,100 @@
 import { ProviderContext, SettingsField } from "../types";
-import { KV_KEYS, clearCncverseMemoryCache } from "./common";
+import {
+  bridgeCatalogs,
+  catalogTitle,
+  clearRemoteUrlCache,
+  DEFAULT_BRIDGE_URL,
+  makeRef,
+  openSetupPage,
+  RESOLUTIONS,
+} from "./bridge";
 
-export const getSettingsSchema = async function ({}: {
+const RESOLUTION_LABELS: Record<string, string> = {
+  "2160": "4K (2160p)",
+  "1080": "1080p",
+  "720": "720p",
+  "480": "480p",
+  "360": "360p",
+};
+
+export const getSettingsSchema = async function ({
+  providerContext,
+}: {
   providerContext: ProviderContext;
 }): Promise<SettingsField[]> {
+  // Options mirror the catalogs the bridge currently exposes; the manifest is
+  // cached, so this is instant after the first catalog load.
+  let catalogs: { label: string; value: string }[] = [];
+  try {
+    const list = await bridgeCatalogs(providerContext, undefined, 6000);
+    catalogs = list
+      .map(item => ({ label: catalogTitle(item.name), value: makeRef(item.type, item.id) }))
+      .filter(option => option.label);
+  } catch {
+    catalogs = [];
+  }
+
   return [
     {
-      key: KV_KEYS.manifestUrlOverride,
+      key: "cncverse_bridgeUrl",
       type: "text",
-      label: "Custom Manifest URL (Optional)",
+      label: "Bridge manifest URL (Optional Override)",
       description:
-        "Leave empty to use the repo-controlled CNCVerse addon link from domains.json. Paste your own https://cncverse.dpdns.org/u/<id>/manifest.json to override.",
-      placeholder: "https://cncverse.dpdns.org/u/.../manifest.json",
+        "Already pre-configured! Leave empty to use the built-in CNCVerse link controlled via domains.json. Paste your own /manifest.json URL only if you want to override it.",
+      placeholder: DEFAULT_BRIDGE_URL,
       defaultValue: "",
     },
     {
-      key: KV_KEYS.preferredQuality,
-      type: "select",
-      label: "Preferred Quality",
-      description: "Prioritize streams matching this resolution.",
-      options: [
-        { label: "Auto (Highest)", value: "auto" },
-        { label: "4K (2160p)", value: "2160" },
-        { label: "1080p", value: "1080" },
-        { label: "720p", value: "720" },
-        { label: "480p", value: "480" },
-        { label: "360p", value: "360" },
-      ],
-      defaultValue: "auto",
-    },
-    {
-      key: KV_KEYS.hideLiveTv,
-      type: "toggle",
-      label: "Hide Live TV in All Feed",
-      description:
-        "Keep Live TV / Sports catalogs out of the All (Featured) tab and genres.",
-      defaultValue: false,
-    },
-    {
-      key: KV_KEYS.maxCatalogsPerFeed,
-      type: "number",
-      label: "Catalogs Merged Per Tab",
-      description:
-        "Number of CNCVerse catalogs combined in each home category (1-8).",
-      defaultValue: 3,
-      min: 1,
-      max: 8,
-    },
-    {
-      key: "refresh",
+      key: "cncverse_connect",
       type: "button",
-      label: "Refresh Addon & Manifest",
-      buttonLabel: "Refresh",
+      label: "Connect CNCVerse (Optional)",
       description:
-        "Clears the cached domains.json link and CNCVerse manifest so changes apply immediately.",
+        'Only needed if you want to switch to your own personal cncverse.dpdns.org profile. Tap "Save to Vega" to override the default link.',
+      buttonLabel: "Open setup page",
+    },
+    {
+      key: "cncverse_hideCatalogs",
+      type: "multiselect",
+      label: "Hide catalogs",
+      description:
+        "Catalogs you never browse. Hidden catalogs are also skipped by search; new bridge catalogs always appear until you hide them.",
+      options: catalogs,
+      defaultValue: [],
+    },
+    {
+      key: "cncverse_lookupTitles",
+      type: "toggle",
+      label: "Look up missing titles",
+      description:
+        "Skip the extra request for unnamed items (Netflix, Prime Video, Hotstar) so mixed pages load faster. A page where every item is unnamed is still looked up, so it never shows up empty.",
+      defaultValue: true,
+    },
+    {
+      key: "cncverse_resolutions",
+      type: "multiselect",
+      label: "Allowed resolutions",
+      description:
+        "Hides other qualities when an allowed one exists. Clear everything to show every stream.",
+      options: RESOLUTIONS.map(value => ({ label: RESOLUTION_LABELS[value] || `${value}p`, value })),
+      defaultValue: ["2160", "1080", "720"],
+    },
+    {
+      key: "cncverse_refresh",
+      type: "button",
+      label: "Clear cached bridge data",
+      description: "Forget cached remote URL, catalogs, titles and searches, then reload them on next use.",
+      buttonLabel: "Clear cache",
     },
   ];
 };
+
+/** Settings keys are saved by the app; everything else under the prefix is cache. */
+const SETTING_KEYS = new Set([
+  "cncverse_bridgeUrl",
+  "cncverse_hideCatalogs",
+  "cncverse_lookupTitles",
+  "cncverse_resolutions",
+]);
 
 export const onSettingsAction = async function ({
   key,
@@ -64,10 +102,18 @@ export const onSettingsAction = async function ({
 }: {
   key: string;
   providerContext: ProviderContext;
-}): Promise<void> {
-  if (key === "refresh") {
-    clearCncverseMemoryCache();
-    await providerContext.kvStore?.delete(KV_KEYS.cachedRemoteManifestUrl);
-    await providerContext.kvStore?.delete(KV_KEYS.cachedManifest);
+}) {
+  if (key === "cncverse_connect") {
+    const url = await openSetupPage(providerContext);
+    if (!url) throw new Error("CNCVerse: the addon link was not saved. Try again, or paste the manifest URL manually.");
+    clearRemoteUrlCache();
+    return;
+  }
+  if (key !== "cncverse_refresh") return;
+  clearRemoteUrlCache();
+  const keys = await providerContext.kvStore.keys();
+  for (const name of keys) {
+    if (name.indexOf("cncverse_") !== 0 || SETTING_KEYS.has(name)) continue;
+    await providerContext.kvStore.delete(name);
   }
 };

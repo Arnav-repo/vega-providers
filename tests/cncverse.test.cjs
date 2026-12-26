@@ -6,12 +6,13 @@ const distDir = path.join(__dirname, "..", "dist", "cncverse");
 const catalogMod = require(path.join(distDir, "catalog.js"));
 const postsMod = require(path.join(distDir, "posts.js"));
 const metaMod = require(path.join(distDir, "meta.js"));
+const episodesMod = require(path.join(distDir, "episodes.js"));
 const streamMod = require(path.join(distDir, "stream.js"));
 const settingsMod = require(path.join(distDir, "settings.js"));
 
 const DOMAINS_URL =
   "https://raw.githubusercontent.com/Arnav-repo/vega-providers/refs/heads/main/domains.json";
-const TEST_BASE = "https://cncverse.dpdns.org/u/testprofile123";
+const DEFAULT_BASE = "https://cncverse.dpdns.org/u/p_jghukn3awebn";
 
 function createMockContext(routeHandler, initialKv = {}) {
   const store = new Map(Object.entries(initialKv));
@@ -43,7 +44,7 @@ function createMockContext(routeHandler, initialKv = {}) {
       commonHeaders: { "User-Agent": "VegaTest/1.0" },
       kvStore,
       openWebView: async () => {
-        throw new Error("openWebView not supported in unit test");
+        throw new Error("openWebView should never be triggered with pre-added link");
       },
     },
     requestedUrls,
@@ -54,384 +55,159 @@ function createMockContext(routeHandler, initialKv = {}) {
 const sampleManifest = {
   id: "org.cncverse.bridge",
   version: "2.0.0",
-  name: "CNCVerse Bridge",
   catalogs: [
-    {
-      type: "movie",
-      id: "cnc_StreamPlay_movie",
-      name: "StreamPlay Movies",
-      extra: [
-        { name: "skip" },
-        { name: "search" },
-        { name: "genre", options: ["Action", "Comedy", "Drama"] },
-      ],
-    },
-    {
-      type: "series",
-      id: "cnc_MovieBox_series",
-      name: "MovieBox Series",
-      extra: [{ name: "skip" }, { name: "search" }],
-    },
-    {
-      type: "anime",
-      id: "cnc_AniWorld_anime",
-      name: "AniWorld",
-      extra: [{ name: "skip" }, { name: "search" }],
-    },
-    {
-      type: "tv",
-      id: "cnc_JioTV_tv",
-      name: "JioTV Live",
-      extra: [],
-    },
-    {
-      type: "other",
-      id: "cnc_Search_other",
-      name: "Global Search",
-      extra: [{ name: "search", isRequired: true }],
-    },
-    {
-      type: "other",
-      id: "cnc_Extras_other",
-      name: "Documentaries",
-      extra: [],
-    },
+    { type: "other", id: "cnc_VegaMovies_other", name: "VegaMovies (other)" },
+    { type: "other", id: "cnc_Netflix_other", name: "Netflix (other)" },
+    { type: "tv", id: "cnc_JioTvPlus_tv", name: "Jio Tv + (tv)" },
   ],
 };
 
-function makeStandardRouter(overrides = {}) {
-  return async (url) => {
-    if (overrides[url]) return overrides[url]();
-    if (url === DOMAINS_URL) {
-      return {
-        data: {
-          cncverse: `${TEST_BASE}/manifest.json`,
-        },
-      };
-    }
-    if (url === `${TEST_BASE}/manifest.json`) {
-      return { data: sampleManifest };
-    }
-    if (url === `${TEST_BASE}/catalog/movie/cnc_StreamPlay_movie.json`) {
-      return {
-        data: {
-          metas: [
-            {
-              id: "tt1234567",
-              type: "movie",
-              name: "Inception",
-              poster: "https://img.example.com/inception.jpg",
-              releaseInfo: "2010",
-              imdbRating: "8.8",
-            },
-            {
-              id: "cnc:dupItem",
-              type: "movie",
-              name: "No Poster Movie",
-              poster: "",
-            },
-          ],
-        },
-      };
-    }
-    if (url === `${TEST_BASE}/catalog/series/cnc_MovieBox_series.json`) {
-      return {
-        data: {
-          metas: [
-            {
-              id: "cnc:series1",
-              type: "series",
-              name: "Dark",
-              poster: "https://img.example.com/dark.jpg",
-            },
-          ],
-        },
-      };
-    }
-    if (url === `${TEST_BASE}/catalog/anime/cnc_AniWorld_anime.json`) {
-      return {
-        data: {
-          metas: [
-            {
-              id: "cnc:anime1",
-              type: "anime",
-              name: "Frieren",
-              poster: "https://img.example.com/frieren.jpg",
-            },
-          ],
-        },
-      };
-    }
-    if (url === `${TEST_BASE}/catalog/tv/cnc_JioTV_tv.json`) {
-      return {
-        data: {
-          metas: Array.from({ length: 45 }, (_, idx) => ({
-            id: `cnc:tv${idx + 1}`,
-            type: "tv",
-            name: `Channel ${idx + 1}`,
-            poster: `https://img.example.com/ch${idx + 1}.png`,
-          })),
-        },
-      };
-    }
-    if (url === `${TEST_BASE}/catalog/other/cnc_Extras_other.json`) {
-      return {
-        data: {
-          metas: [
-            {
-              id: "cnc:doc1",
-              type: "other",
-              name: "Planet Earth",
-              poster: "https://img.example.com/earth.jpg",
-            },
-          ],
-        },
-      };
-    }
-    throw new Error(`Unexpected URL in mock router: ${url}`);
-  };
+async function clearCache(ctx) {
+  await settingsMod.onSettingsAction({
+    key: "cncverse_refresh",
+    providerContext: ctx,
+  });
 }
 
-test("catalog.ts exports non-empty catalog and genres arrays", () => {
-  assert.ok(Array.isArray(catalogMod.catalog));
-  assert.ok(catalogMod.catalog.length >= 5);
-  assert.ok(Array.isArray(catalogMod.genres));
-  assert.ok(catalogMod.genres.length >= 10);
-});
-
-test("resolves addon URL from domains.json and fails clearly on placeholder", async () => {
-  await settingsMod.onSettingsAction({
-    key: "refresh",
-    providerContext: createMockContext(async () => ({})).providerContext,
-  });
-
-  const placeholderCtx = createMockContext(async (url) => {
+test("catalog loads directly from pre-configured domains.json without opening WebView", async () => {
+  const { providerContext, requestedUrls } = createMockContext(async (url) => {
     if (url === DOMAINS_URL) {
-      return {
-        data: {
-          cncverse:
-            "https://cncverse.dpdns.org/u/REPLACE_WITH_YOUR_PROFILE_ID/manifest.json",
-        },
-      };
+      return { data: { cncverse: `${DEFAULT_BASE}/manifest.json` } };
     }
-    throw new Error(`Unexpected ${url}`);
+    if (url === `${DEFAULT_BASE}/manifest.json`) {
+      return { data: sampleManifest };
+    }
+    throw new Error(`Unexpected URL: ${url}`);
   });
+  await clearCache(providerContext);
 
-  await assert.rejects(
-    () =>
-      postsMod.getPosts({
-        filter: "smart:movie",
-        page: 1,
-        providerContext: placeholderCtx.providerContext,
-      }),
-    /not configured yet/i,
-  );
+  const cats = await catalogMod.catalog({ providerContext });
+  assert.deepEqual(cats, [
+    { title: "VegaMovies", filter: "other|cnc_VegaMovies_other" },
+    { title: "Netflix", filter: "other|cnc_Netflix_other" },
+    { title: "Jio Tv +", filter: "tv|cnc_JioTvPlus_tv" },
+  ]);
+  assert.ok(requestedUrls.some((r) => r.url === DOMAINS_URL));
+  assert.ok(requestedUrls.some((r) => r.url === `${DEFAULT_BASE}/manifest.json`));
 });
 
-test("settings manifestUrlOverride accepts stremio:// URLs and overrides domains.json", async () => {
-  const overrideBase = "https://custom.cnc.example/u/owner99";
+test("catalog falls back to built-in owner link when domains.json fails", async () => {
+  const { providerContext } = createMockContext(async (url) => {
+    if (url === DOMAINS_URL) {
+      throw new Error("GitHub raw unavailable");
+    }
+    if (url === `${DEFAULT_BASE}/manifest.json`) {
+      return { data: sampleManifest };
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  });
+  await clearCache(providerContext);
+
+  const cats = await catalogMod.catalog({ providerContext });
+  assert.equal(cats.length, 3);
+  assert.equal(cats[0].title, "VegaMovies");
+});
+
+test("user cncverse_bridgeUrl setting overrides domains.json and accepts stremio://", async () => {
+  const customBase = "https://custom.cnc.example/u/myown";
   const { providerContext, requestedUrls } = createMockContext(
     async (url) => {
-      if (url === `${overrideBase}/manifest.json`) {
+      if (url === `${customBase}/manifest.json`) {
         return { data: sampleManifest };
-      }
-      if (url === `${overrideBase}/catalog/movie/cnc_StreamPlay_movie.json`) {
-        return {
-          data: {
-            metas: [
-              {
-                id: "tt7654321",
-                type: "movie",
-                name: "Override Movie",
-                poster: "https://img.example.com/override.jpg",
-              },
-            ],
-          },
-        };
       }
       throw new Error(`Should not hit ${url}`);
     },
     {
-      manifestUrlOverride: "stremio://custom.cnc.example/u/owner99/manifest.json",
+      cncverse_bridgeUrl: "stremio://custom.cnc.example/u/myown/manifest.json",
     },
   );
+  await clearCache(providerContext);
 
-  const posts = await postsMod.getPosts({
-    filter: "smart:movie",
-    page: 1,
-    providerContext,
-  });
-
-  assert.equal(posts.length, 1);
-  assert.equal(posts[0].title, "Override Movie");
+  const cats = await catalogMod.catalog({ providerContext });
+  assert.equal(cats.length, 3);
   assert.ok(!requestedUrls.some((r) => r.url === DOMAINS_URL));
 });
 
-test("getPosts handles smart feeds, deduplication, fallback poster, genres, and pagination", async () => {
-  const { providerContext } = createMockContext(
-    makeStandardRouter({
-      [`${TEST_BASE}/catalog/movie/cnc_StreamPlay_movie/genre=Action.json`]:
-        async () => ({
-          data: {
-            metas: [
-              {
-                id: "tt0001",
-                type: "movie",
-                name: "Mad Max",
-                poster: "https://img.example.com/madmax.jpg",
-              },
-            ],
-          },
-        }),
-      [`${TEST_BASE}/catalog/movie/cnc_StreamPlay_movie/skip=20.json`]:
-        async () => ({
-          data: {
-            metas: [
-              {
-                id: "tt0021",
-                type: "movie",
-                name: "Page Two Movie",
-                poster: "https://img.example.com/p2.jpg",
-              },
-            ],
-          },
-        }),
-    }),
-  );
+test("getPosts handles blank TMDB titles, Live TV tags, and paging", async () => {
+  const { providerContext } = createMockContext(async (url) => {
+    if (url === DOMAINS_URL) return { data: { cncverse: `${DEFAULT_BASE}/manifest.json` } };
+    if (url === `${DEFAULT_BASE}/catalog/other/cnc_Netflix_other.json`) {
+      return {
+        data: {
+          metas: [
+            { id: "cnc:blank1", name: "⠀", poster: "https://img.example.com/1.jpg" },
+          ],
+        },
+      };
+    }
+    if (url === `${DEFAULT_BASE}/meta/other/cnc:blank1.json`) {
+      return { data: { meta: { id: "cnc:blank1", name: "Resolved Title" } } };
+    }
+    if (url === `${DEFAULT_BASE}/catalog/tv/cnc_JioTvPlus_tv.json`) {
+      return {
+        data: {
+          metas: Array.from({ length: 45 }, (_, i) => ({
+            id: `cnc:ch${i + 1}`,
+            name: `Channel ${i + 1}`,
+            poster: `https://img.example.com/ch${i + 1}.png`,
+          })),
+        },
+      };
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  });
+  await clearCache(providerContext);
 
-  // Clear any leftover memory cache between tests
-  await settingsMod.onSettingsAction({ key: "refresh", providerContext });
-
-  const movies = await postsMod.getPosts({
-    filter: "smart:movie",
+  const netflix = await postsMod.getPosts({
+    filter: "other|cnc_Netflix_other",
     page: 1,
     providerContext,
   });
-  assert.equal(movies.length, 2);
-  assert.equal(movies[0].title, "Inception");
-  assert.equal(movies[0].tag, "2010");
-  assert.ok(movies[1].image.startsWith("https://"));
+  assert.equal(netflix.length, 1);
+  assert.equal(netflix[0].title, "Resolved Title");
+  assert.equal(netflix[0].link, "other|cnc:blank1");
 
-  const genrePosts = await postsMod.getPosts({
-    filter: "genre:action",
+  const tv1 = await postsMod.getPosts({
+    filter: "tv|cnc_JioTvPlus_tv",
     page: 1,
     providerContext,
   });
-  assert.equal(genrePosts.length, 1);
-  assert.equal(genrePosts[0].title, "Mad Max");
-
-  const page2Movies = await postsMod.getPosts({
-    filter: "smart:movie",
+  const tv2 = await postsMod.getPosts({
+    filter: "tv|cnc_JioTvPlus_tv",
     page: 2,
     providerContext,
   });
-  assert.equal(page2Movies.length, 1);
-  assert.equal(page2Movies[0].title, "Page Two Movie");
-
-  // Large Live TV catalog without skip should slice into pages of 20
-  const tvPage1 = await postsMod.getPosts({
-    filter: "smart:tv",
-    page: 1,
-    providerContext,
-  });
-  const tvPage2 = await postsMod.getPosts({
-    filter: "smart:tv",
-    page: 2,
-    providerContext,
-  });
-  const tvPage3 = await postsMod.getPosts({
-    filter: "smart:tv",
-    page: 3,
-    providerContext,
-  });
-  assert.equal(tvPage1.length, 20);
-  assert.equal(tvPage2.length, 20);
-  assert.equal(tvPage3.length, 5);
-  assert.equal(tvPage1[0].title, "Channel 1");
-  assert.equal(tvPage2[0].title, "Channel 21");
-
-  const featured = await postsMod.getPosts({
-    filter: "smart:all",
-    page: 1,
-    providerContext,
-  });
-  assert.ok(featured.some((p) => p.title === "Inception"));
-  assert.ok(featured.some((p) => p.title === "Dark"));
-  assert.ok(featured.some((p) => p.title === "Frieren"));
+  assert.equal(tv1.length, 40);
+  assert.equal(tv2.length, 5);
+  assert.equal(tv1[0].tag, "LIVE");
 });
 
-test("getPosts respects hideLiveTv and partial catalog errors", async () => {
+test("getSearchPosts round-robins across non-hidden catalogs", async () => {
   const { providerContext } = createMockContext(
-    makeStandardRouter({
-      [`${TEST_BASE}/catalog/series/cnc_MovieBox_series.json`]: async () => {
-        throw new Error("Upstream timeout");
-      },
-    }),
+    async (url) => {
+      if (url === DOMAINS_URL) return { data: { cncverse: `${DEFAULT_BASE}/manifest.json` } };
+      if (url === `${DEFAULT_BASE}/manifest.json`) return { data: sampleManifest };
+      if (url === `${DEFAULT_BASE}/catalog/other/cnc_VegaMovies_other/search=Dune.json`) {
+        return {
+          data: {
+            metas: [{ id: "cnc:d1", name: "Dune", poster: "https://img.example.com/d1.jpg" }],
+          },
+        };
+      }
+      if (url === `${DEFAULT_BASE}/catalog/other/cnc_Netflix_other/search=Dune.json`) {
+        return {
+          data: {
+            metas: [{ id: "cnc:d2", name: "Dune: Part Two", poster: "https://img.example.com/d2.jpg" }],
+          },
+        };
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    },
     {
-      hideLiveTv: true,
-      maxCatalogsPerFeed: 3,
+      cncverse_hideCatalogs: ["tv|cnc_JioTvPlus_tv"],
     },
   );
-  await settingsMod.onSettingsAction({ key: "refresh", providerContext });
-
-  const posts = await postsMod.getPosts({
-    filter: "smart:all",
-    page: 1,
-    providerContext,
-  });
-  assert.ok(posts.length >= 1);
-  assert.ok(!posts.some((p) => p.title.startsWith("Channel ")));
-});
-
-test("getSearchPosts queries searchable catalogs including type=other and deduplicates", async () => {
-  const { providerContext } = createMockContext(
-    makeStandardRouter({
-      [`${TEST_BASE}/catalog/movie/cnc_StreamPlay_movie/search=Dune.json`]:
-        async () => ({
-          data: {
-            metas: [
-              {
-                id: "tt1160419",
-                type: "movie",
-                name: "Dune",
-                poster: "https://img.example.com/dune.jpg",
-              },
-            ],
-          },
-        }),
-      [`${TEST_BASE}/catalog/other/cnc_Search_other/search=Dune.json`]:
-        async () => ({
-          data: {
-            metas: [
-              {
-                id: "tt1160419",
-                type: "movie",
-                name: "Dune",
-                poster: "https://img.example.com/dune.jpg",
-              },
-              {
-                id: "tt15239678",
-                type: "movie",
-                name: "Dune: Part Two",
-                poster: "https://img.example.com/dune2.jpg",
-              },
-            ],
-          },
-        }),
-      [`${TEST_BASE}/catalog/series/cnc_MovieBox_series/search=Dune.json`]:
-        async () => ({ data: { metas: [] } }),
-      [`${TEST_BASE}/catalog/anime/cnc_AniWorld_anime/search=Dune.json`]:
-        async () => ({ data: { metas: [] } }),
-    }),
-  );
-  await settingsMod.onSettingsAction({ key: "refresh", providerContext });
-
-  const empty = await postsMod.getSearchPosts({
-    searchQuery: "   ",
-    page: 1,
-    providerContext,
-  });
-  assert.deepEqual(empty, []);
+  await clearCache(providerContext);
 
   const results = await postsMod.getSearchPosts({
     searchQuery: "Dune",
@@ -440,191 +216,148 @@ test("getSearchPosts queries searchable catalogs including type=other and dedupl
   });
   assert.equal(results.length, 2);
   assert.equal(results[0].title, "Dune");
+  assert.equal(results[0].tag, "VegaMovies");
   assert.equal(results[1].title, "Dune: Part Two");
+  assert.equal(results[1].tag, "Netflix");
 });
 
-test("getMeta handles series seasons, movies with imdbId, and Live TV 404 fallback", async () => {
-  const { providerContext } = createMockContext(
-    makeStandardRouter({
-      [`${TEST_BASE}/meta/series/cnc%3Aseries1.json`]: async () => ({
+test("getMeta & getEpisodes handle series tracking, lazy >60 episodes, and imdbId extraction", async () => {
+  const manyVideos = Array.from({ length: 65 }, (_, i) => ({
+    id: `ep:${i + 1}`,
+    season: i < 40 ? 1 : 2,
+    episode: i < 40 ? i + 1 : i - 39,
+    title: `EpTitle ${i + 1}`,
+  }));
+
+  const { providerContext } = createMockContext(async (url) => {
+    if (url === DOMAINS_URL) return { data: { cncverse: `${DEFAULT_BASE}/manifest.json` } };
+    if (url === `${DEFAULT_BASE}/meta/other/cnc%3Ashow.json`) {
+      return {
         data: {
           meta: {
-            id: "cnc:series1",
-            type: "series",
-            name: "Dark",
-            poster: "https://img.example.com/dark.jpg",
-            description: "Time travel mystery.",
-            genres: ["Sci-Fi", "Thriller"],
-            imdbRating: "8.7",
-            videos: [
-              { id: "ep:s2e1", season: 2, episode: 1, title: "Beginnings" },
-              { id: "ep:sp1", season: 0, episode: 1, title: "Behind the Scenes" },
-              { id: "ep:s1e2", season: 1, episode: 2, title: "Lies" },
-              { id: "ep:s1e1", season: 1, episode: 1, title: "Secrets" },
-            ],
+            id: "cnc:show",
+            name: "Big Show",
+            logo: "https://images.metahub.space/logo/medium/tt1234567/img",
+            poster: "https://img.example.com/show.jpg",
+            genres: ["Action", "IN"],
+            cast: "['Alice', 'Bob']",
+            videos: manyVideos,
           },
         },
-      }),
-      [`${TEST_BASE}/meta/movie/tt1234567.json`]: async () => ({
-        data: {
-          meta: {
-            id: "tt1234567",
-            type: "movie",
-            name: "Inception",
-            poster: "https://img.example.com/inception.jpg",
-            description: "Dream heist.",
-            behaviorHints: { defaultVideoId: "tt1234567:main" },
-          },
-        },
-      }),
-      [`${TEST_BASE}/meta/tv/cnc%3Atv1.json`]: async () => {
-        throw new Error("404 Not Found");
-      },
-    }),
-  );
-  await settingsMod.onSettingsAction({ key: "refresh", providerContext });
+      };
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  });
+  await clearCache(providerContext);
 
-  const seriesMeta = await metaMod.getMeta({
-    link: `cncv:${JSON.stringify({ type: "series", id: "cnc:series1", title: "Dark" })}`,
+  const info = await metaMod.getMeta({
+    link: "other|cnc:show",
     providerContext,
   });
-  assert.equal(seriesMeta.type, "series");
-  assert.equal(seriesMeta.linkList.length, 3);
-  assert.equal(seriesMeta.linkList[0].title, "Season 1");
-  assert.equal(seriesMeta.linkList[0].directLinks[0].title, "Episode 1 - Secrets");
-  assert.equal(seriesMeta.linkList[1].title, "Season 2");
-  assert.equal(seriesMeta.linkList[2].title, "Specials");
+  assert.equal(info.type, "series");
+  assert.equal(info.imdbId, "tt1234567");
+  assert.deepEqual(info.cast, ["Alice", "Bob"]);
+  assert.deepEqual(info.tags, ["Action"]);
+  assert.equal(info.linkList.length, 2);
+  assert.equal(info.linkList[0].episodesLink, "ep|other|cnc:show|1");
 
-  const movieMeta = await metaMod.getMeta({
-    link: `cncv:${JSON.stringify({ type: "movie", id: "tt1234567", title: "Inception" })}`,
+  const season2 = await episodesMod.getEpisodes({
+    url: "ep|other|cnc:show|2",
     providerContext,
   });
-  assert.equal(movieMeta.type, "movie");
-  assert.equal(movieMeta.imdbId, "tt1234567");
-  assert.ok(movieMeta.linkList[0].directLinks[0].link.includes("tt1234567:main"));
-
-  const liveMeta = await metaMod.getMeta({
-    link: `cncv:${JSON.stringify({
-      type: "tv",
-      id: "cnc:tv1",
-      title: "Channel 1",
-      image: "https://img.example.com/ch1.png",
-    })}`,
-    providerContext,
-  });
-  assert.equal(liveMeta.title, "Channel 1");
-  assert.equal(liveMeta.type, "movie");
-  assert.equal(liveMeta.linkList[0].directLinks.length, 1);
+  assert.equal(season2.length, 25);
+  assert.equal(season2[0].seasonNumber, 2);
+  assert.equal(season2[0].episodeNumber, 1);
+  assert.equal(season2[0].link, "other|ep:41");
 });
 
-test("getStream maps proxyHeaders, subtitles, ClearKey DRM, skips donation links, and honors isDownload", async () => {
+test("getStream handles Kotlin behaviorHints, resolution filter, ClearKey DRM, and download ranking", async () => {
   const kid = "00112233445566778899aabbccddeeff";
   const key = "ffeeddccbbaa99887766554433221100";
 
-  const { providerContext } = createMockContext(
-    makeStandardRouter({
-      [`${TEST_BASE}/stream/movie/tt1234567.json`]: async () => ({
+  const { providerContext } = createMockContext(async (url) => {
+    if (url === DOMAINS_URL) return { data: { cncverse: `${DEFAULT_BASE}/manifest.json` } };
+    if (url === `${DEFAULT_BASE}/stream/other/cnc%3Amovie.json`) {
+      return {
         data: {
           streams: [
+            { name: "Donate", externalUrl: "https://example.com/donate" },
             {
-              name: "✨ | support the project!",
-              title: "Click to donate",
-              externalUrl: "https://example.com/donate",
-            },
-            {
-              name: "TorrentOnly",
-              infoHash: "abcdef123456",
+              name: "🎬FourKHDHub ❄️ 1080p • CNCVerse Bridge",
+              url: "https://cdn.example.com/movie.mp4",
+              behaviorHints:
+                "{'filename': 'movie.1080p.mp4', 'proxyHeaders': {'request': {'Referer': 'https://origin.example/'}}}",
             },
             {
               name: "StreamPlay 720p",
-              title: "720p Hindi\n1.2 GB",
-              url: "https://cdn.example.com/movie-720.m3u8",
-              behaviorHints: {
-                proxyHeaders: { request: { Referer: "https://origin.example/" } },
-              },
-              subtitles: [
-                {
-                  id: "en",
-                  lang: "eng",
-                  url: "https://subs.example.com/en.vtt",
-                },
-                {
-                  id: "hi",
-                  lang: "hin",
-                  url: "https://subs.example.com/hi.srt",
-                },
-              ],
+              url: "https://cdn.example.com/master.m3u8",
             },
             {
-              name: "MovieBox 1080p",
-              title: "1080p WEB-DL",
-              url: "https://cdn.example.com/movie-1080.mp4",
+              name: "Low 480p",
+              url: "https://cdn.example.com/low.mp4",
             },
             {
-              name: "LiveTV DRM",
-              title: "1080p ClearKey",
-              url: "https://cdn.example.com/live/manifest.mpd",
+              name: "DRM Live 1080p",
+              url: "https://cdn.example.com/live.mpd",
               clearkey: `${kid}:${key}`,
             },
           ],
         },
-      }),
-    }),
-    {
-      preferredQuality: "720",
-    },
-  );
-  await settingsMod.onSettingsAction({ key: "refresh", providerContext });
+      };
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  }, { cncverse_resolutions: ["2160", "1080", "720"] });
+  await clearCache(providerContext);
 
-  const playbackStreams = await streamMod.getStream({
-    link: `cncv:${JSON.stringify({ type: "movie", id: "tt1234567" })}`,
-    type: "movie",
+  const play = await streamMod.getStream({
+    link: "other|cnc:movie",
     providerContext,
     isDownload: false,
   });
+  // 480p filtered by default allowedResolutions [2160, 1080, 720]; Donate skipped
+  assert.equal(play.length, 3);
+  assert.equal(play[0].type, "m3u8");
+  const mp4 = play.find((s) => s.type === "mp4");
+  assert.equal(mp4.server, "FourKHDHub");
+  assert.equal(mp4.headers.Referer, "https://origin.example/");
+  const drm = play.find((s) => s.drm);
+  assert.deepEqual(drm.drm, { type: "clearkey", clearKeys: { [kid]: key } });
 
-  // External donation & infoHash-only skipped -> 3 valid streams
-  assert.equal(playbackStreams.length, 3);
-  // Preferred quality 720 comes first
-  assert.equal(playbackStreams[0].quality, "720");
-  assert.equal(playbackStreams[0].type, "m3u8");
-  assert.equal(playbackStreams[0].headers.Referer, "https://origin.example/");
-  assert.equal(playbackStreams[0].subtitles.length, 2);
-  assert.equal(playbackStreams[0].subtitles[0].type, "text/vtt");
-  assert.equal(playbackStreams[0].subtitles[1].type, "application/x-subrip");
-
-  const drmStream = playbackStreams.find((s) => s.drm);
-  assert.ok(drmStream);
-  assert.equal(drmStream.type, "mpd");
-  assert.deepEqual(drmStream.drm, {
-    type: "clearkey",
-    clearKeys: { [kid]: key },
-  });
-
-  const downloadStreams = await streamMod.getStream({
-    link: `cncv:${JSON.stringify({ type: "movie", id: "tt1234567" })}`,
-    type: "movie",
+  const dl = await streamMod.getStream({
+    link: "other|cnc:movie",
     providerContext,
     isDownload: true,
   });
-  // DRM stream must be omitted for downloads; progressive mp4 sorted before m3u8
-  assert.equal(downloadStreams.length, 2);
-  assert.ok(downloadStreams.every((s) => !s.drm));
-  assert.equal(downloadStreams[0].type, "mp4");
-  assert.equal(downloadStreams[1].type, "m3u8");
+  // DRM omitted on download; mp4 ranked ahead of m3u8
+  assert.equal(dl.length, 2);
+  assert.ok(dl.every((s) => !s.drm));
+  assert.equal(dl[0].type, "mp4");
 });
 
-test("settings.ts exposes schema and refresh clears kvStore caches", async () => {
-  const { providerContext, store } = createMockContext(async () => ({}), {
-    cncverse_cached_remote_url: TEST_BASE,
-    cncverse_cached_manifest: { baseUrl: TEST_BASE, expiresAt: 9999999999999, manifest: sampleManifest },
-  });
+test("settings schema keeps user preferences and cncverse_refresh clears remote URL cache", async () => {
+  const { providerContext, store } = createMockContext(
+    async (url) => {
+      if (url === DOMAINS_URL) return { data: { cncverse: `${DEFAULT_BASE}/manifest.json` } };
+      if (url === `${DEFAULT_BASE}/manifest.json`) return { data: sampleManifest };
+      throw new Error(`Unexpected URL: ${url}`);
+    },
+    {
+      cncverse_bridgeUrl: "",
+      cncverse_cached_remote_url: DEFAULT_BASE,
+      cncverse_manifest: { base: DEFAULT_BASE, t: Date.now(), list: [] },
+    },
+  );
 
   const schema = await settingsMod.getSettingsSchema({ providerContext });
-  assert.ok(schema.some((f) => f.key === "manifestUrlOverride" && f.type === "text"));
-  assert.ok(schema.some((f) => f.key === "refresh" && f.type === "button"));
+  assert.ok(schema.some((f) => f.key === "cncverse_bridgeUrl"));
+  assert.ok(schema.some((f) => f.key === "cncverse_hideCatalogs"));
+  assert.ok(schema.some((f) => f.key === "cncverse_refresh"));
 
-  await settingsMod.onSettingsAction({ key: "refresh", providerContext });
+  await settingsMod.onSettingsAction({
+    key: "cncverse_refresh",
+    providerContext,
+  });
   assert.equal(store.has("cncverse_cached_remote_url"), false);
-  assert.equal(store.has("cncverse_cached_manifest"), false);
+  assert.equal(store.has("cncverse_manifest"), false);
+  assert.equal(store.has("cncverse_bridgeUrl"), true);
 });

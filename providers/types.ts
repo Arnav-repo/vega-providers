@@ -80,6 +80,7 @@ export interface Info {
   imdbId: string;
   tmdbId?: string;
   type: string;
+  isAnime?: boolean;
   quickDownload?: boolean;
   tags?: string[];
   cast?: string[];
@@ -91,6 +92,8 @@ export interface Info {
 export interface EpisodeLink {
   title: string;
   link: string;
+  seasonNumber?: number;
+  episodeNumber?: number;
   description?: string;
   image?: string;
   quickDownload?: boolean;
@@ -100,12 +103,15 @@ export interface EpisodeLink {
 export interface Link {
   title: string;
   quality?: string;
+  seasonNumber?: number;
   episodesLink?: string;
   quickDownload?: boolean;
   directLinks?: {
     title: string;
     link: string;
     type?: "movie" | "series";
+    seasonNumber?: number;
+    episodeNumber?: number;
     description?: string;
     image?: string;
     quickDownload?: boolean;
