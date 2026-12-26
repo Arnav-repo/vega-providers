@@ -3,7 +3,6 @@ import {
   allowedResolutions,
   detectStreamType,
   getJson,
-  parseClearKeys,
   parseQuality,
   parseRef,
   readHints,
@@ -59,7 +58,6 @@ export const getStream = async function ({
   );
   const list: any[] = Array.isArray(body?.streams) ? body.streams : [];
   const live = ref.type === "tv";
-  const download = Boolean(isDownload);
   const streams: Stream[] = [];
   const seen = new Set<string>();
 
@@ -69,8 +67,6 @@ export const getStream = async function ({
     if (!/^https?:\/\//i.test(url)) continue;
     if (seen.has(url)) continue;
     seen.add(url);
-    const clearKeys = parseClearKeys(item?.clearkey);
-    if (download && clearKeys) continue;
     const hints = readHints(item.behaviorHints);
     const quality = parseQuality(item.name, hints.filename);
     streams.push({
@@ -79,12 +75,12 @@ export const getStream = async function ({
       type: detectStreamType(url, hints.filename),
       ...(quality ? { quality } : {}),
       ...(hints.headers ? { headers: hints.headers } : {}),
-      ...(clearKeys ? { drm: { type: "clearkey" as const, clearKeys } } : {}),
       ...(live ? { tag: "LIVE" } : {}),
     });
   }
 
   if (!streams.length) throw new Error("CNCVerse: no playable source for this title");
+  const download = Boolean(isDownload);
   return filterResolutions(streams, await allowedResolutions(providerContext))
     .map((stream, index) => ({ stream, index }))
     .sort((a, b) => rank(a.stream, download) - rank(b.stream, download) || a.index - b.index)

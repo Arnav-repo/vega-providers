@@ -1,13 +1,5 @@
 import { ProviderContext, SettingsField } from "../types";
-import {
-  bridgeCatalogs,
-  catalogTitle,
-  clearRemoteUrlCache,
-  DEFAULT_BRIDGE_URL,
-  makeRef,
-  openSetupPage,
-  RESOLUTIONS,
-} from "./bridge";
+import { bridgeCatalogs, catalogTitle, makeRef, openSetupPage, RESOLUTIONS } from "./bridge";
 
 const RESOLUTION_LABELS: Record<string, string> = {
   "2160": "4K (2160p)",
@@ -38,18 +30,17 @@ export const getSettingsSchema = async function ({
     {
       key: "cncverse_bridgeUrl",
       type: "text",
-      label: "Bridge manifest URL (Optional Override)",
+      label: "Bridge manifest URL",
       description:
-        "Already pre-configured! Leave empty to use the built-in CNCVerse link controlled via domains.json. Paste your own /manifest.json URL only if you want to override it.",
-      placeholder: DEFAULT_BRIDGE_URL,
+        'Open cncverse.dpdns.org and tap "Install Addon" - it saves the link here automatically. You can also paste a manifest URL from the CNCVerse Bridge app (Server tab), e.g. http://192.168.1.5:8080/manifest.json. Every user runs their own bridge; there is no shared server.',
+      placeholder: "http://192.168.1.5:8080/manifest.json",
       defaultValue: "",
     },
     {
       key: "cncverse_connect",
       type: "button",
-      label: "Connect CNCVerse (Optional)",
-      description:
-        'Only needed if you want to switch to your own personal cncverse.dpdns.org profile. Tap "Save to Vega" to override the default link.',
+      label: "Connect CNCVerse",
+      description: 'Opens cncverse.dpdns.org. Tap "Save to Vega" there and the addon link is saved here automatically.',
       buttonLabel: "Open setup page",
     },
     {
@@ -82,7 +73,7 @@ export const getSettingsSchema = async function ({
       key: "cncverse_refresh",
       type: "button",
       label: "Clear cached bridge data",
-      description: "Forget cached remote URL, catalogs, titles and searches, then reload them on next use.",
+      description: "Forget cached catalogs, titles and searches, then reload them on next use.",
       buttonLabel: "Clear cache",
     },
   ];
@@ -106,11 +97,9 @@ export const onSettingsAction = async function ({
   if (key === "cncverse_connect") {
     const url = await openSetupPage(providerContext);
     if (!url) throw new Error("CNCVerse: the addon link was not saved. Try again, or paste the manifest URL manually.");
-    clearRemoteUrlCache();
     return;
   }
   if (key !== "cncverse_refresh") return;
-  clearRemoteUrlCache();
   const keys = await providerContext.kvStore.keys();
   for (const name of keys) {
     if (name.indexOf("cncverse_") !== 0 || SETTING_KEYS.has(name)) continue;

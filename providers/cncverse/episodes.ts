@@ -1,5 +1,6 @@
 import { EpisodeLink, ProviderContext } from "../types";
-import { getJson, makeRef, toValidEpisode, toValidSeason } from "./bridge";
+import { getJson, makeRef } from "./bridge";
+import { toValidEpisode, toValidSeason } from "../tracking";
 
 /**
  * Loads one season of a long-running show on demand.

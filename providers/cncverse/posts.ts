@@ -222,7 +222,7 @@ export const getSearchPosts = async function ({
 }): Promise<Post[]> {
   const query = String(searchQuery || "").trim();
   if (!query || page > 1) return [];
-  let list: Awaited<ReturnType<typeof bridgeCatalogs>>;
+  let list;
   try {
     list = await bridgeCatalogs(providerContext, signal);
   } catch {

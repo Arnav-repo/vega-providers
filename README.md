@@ -34,7 +34,7 @@ Add this repository in **Vega App → Settings → Providers→ Add Source** usi
 | **MX Player** | `mxplayer` | India | `1.0.0` | 🟢 Active |
 | **PikaShow** | `pikashow` | India | `1.0.0` | 🟢 Active |
 | **MovieArnav** | `moviearnav` | Global | `1.0.0` | 🟢 Active |
-| **CNCVerse** | `cncverse` | Global | `1.10.1` | 🟢 Active |
+| **CNCVerse** | `cncverse` | Global | `1.10.2` | 🟢 Active |
 | **FilmyFly** | `filmyfly` | Global | `1.25` | ⚪ Disabled |
 | **XPrimeHub** | `xprimehub` | Movie | `1.0.0` | ⚪ Disabled |
 

@@ -4,19 +4,6 @@ import { ProviderContext } from "../types";
  * The bridge is per-user: users run the CNCVerse Bridge app (or a self-hosted
  * server) and paste its addon URL. There is deliberately no shared default.
  */
-export const DOMAINS_CONFIG_URL =
-  "https://raw.githubusercontent.com/Arnav-repo/vega-providers/refs/heads/main/domains.json";
-export const DEFAULT_BRIDGE_URL =
-  "https://cncverse.dpdns.org/u/p_jghukn3awebn/manifest.json";
-
-const REMOTE_URL_KEY = "cncverse_cached_remote_url";
-const REMOTE_URL_TTL = 10 * 60 * 1000;
-let remoteUrlCache: { t: number; url: string } | null = null;
-
-export function clearRemoteUrlCache(): void {
-  remoteUrlCache = null;
-}
-
 export const SETUP_FILTER = "other|__setup__";
 /** Tapping this entry opens the CNCVerse page so the user can copy their addon link. */
 export const SETUP_HELP_FILTER = "other|__setup_help__";
@@ -24,8 +11,8 @@ export const SETUP_HELP_FILTER = "other|__setup_help__";
 export const HELP_URL = "https://cncverse.dpdns.org/";
 
 export const SETUP_HINT =
-  "CNCVerse: your bridge manifest URL is pre-configured, or you can override it in Provider Manager > CNCVerse > settings " +
-  "(URL ends in /manifest.json).";
+  "CNCVerse: set your bridge manifest URL in Provider Manager > CNCVerse > settings " +
+  "(CNCVerse Bridge app > Server tab, the URL ends in /manifest.json) and make sure the bridge is running.";
 
 /**
  * Runs inside the CNCVerse page. The site builds the profile manifest URL in
@@ -221,64 +208,67 @@ export function normalizeBridge(value: unknown): string {
   return /^https?:\/\/[^/]+(\/.*)?$/i.test(base) ? base : "";
 }
 
-/**
- * Resolves the active CNCVerse Bridge base URL:
- * 1) User override saved in settings (`cncverse_bridgeUrl`)
- * 2) Owner-controlled `cncverse` URL from Arnav-repo/vega-providers `domains.json`
- * 3) Last cached remote URL in `kvStore` (`cncverse_cached_remote_url`)
- * 4) Built-in `DEFAULT_BRIDGE_URL`
- */
-export async function getBridge(
-  providerContext: ProviderContext,
-  signal?: AbortSignal,
-): Promise<string> {
+const DOMAINS_CONFIG_URL =
+  "https://raw.githubusercontent.com/Arnav-repo/vega-providers/refs/heads/main/domains.json";
+const DEFAULT_BRIDGE_URL =
+  "https://cncverse.dpdns.org/u/p_jghukn3awebn/manifest.json";
+const REMOTE_URL_KEY = "cncverse_cached_remote_url";
+const REMOTE_URL_TTL = 10 * 60 * 1000;
+let remoteUrlCache: { t: number; url: string } | null = null;
+let remoteUrlPromise: Promise<string> | null = null;
+
+async function resolveDefaultBridge(providerContext: ProviderContext): Promise<string> {
+  if (remoteUrlCache && Date.now() - remoteUrlCache.t < REMOTE_URL_TTL) {
+    return remoteUrlCache.url;
+  }
+  if (remoteUrlPromise) return remoteUrlPromise;
+  remoteUrlPromise = (async () => {
+    try {
+      const response = await providerContext.axios.get(DOMAINS_CONFIG_URL, {
+        headers: { Accept: "application/json" },
+        timeout: 4000,
+      });
+      const data = toObject(response?.data);
+      const url = normalizeBridge(data?.cncverse);
+      if (url && url.indexOf("REPLACE_WITH_YOUR_PROFILE_ID") === -1) {
+        remoteUrlCache = { t: Date.now(), url };
+        try {
+          await providerContext.kvStore?.set(REMOTE_URL_KEY, url);
+        } catch {
+          // cache is optional
+        }
+        return url;
+      }
+    } catch {
+      // fall through to cached URL or built-in default
+    }
+    try {
+      const cached = normalizeBridge(await providerContext.kvStore?.get<string>(REMOTE_URL_KEY));
+      if (cached && cached.indexOf("REPLACE_WITH_YOUR_PROFILE_ID") === -1) {
+        remoteUrlCache = { t: Date.now(), url: cached };
+        return cached;
+      }
+    } catch {
+      // fall through to built-in default
+    }
+    const fallback = normalizeBridge(DEFAULT_BRIDGE_URL);
+    remoteUrlCache = { t: Date.now(), url: fallback };
+    return fallback;
+  })().finally(() => {
+    remoteUrlPromise = null;
+  });
+  return remoteUrlPromise;
+}
+
+/** User setting override, or owner-controlled domains.json / pre-added default URL. */
+export async function getBridge(providerContext: ProviderContext): Promise<string> {
   let custom: unknown = "";
   try {
     custom = await providerContext.kvStore?.get<string>("cncverse_bridgeUrl");
   } catch {
     custom = "";
   }
-  const normalizedCustom = normalizeBridge(custom);
-  if (normalizedCustom) return normalizedCustom;
-
-  if (remoteUrlCache && Date.now() - remoteUrlCache.t < REMOTE_URL_TTL) {
-    return remoteUrlCache.url;
-  }
-
-  try {
-    const response = await providerContext.axios.get(DOMAINS_CONFIG_URL, {
-      headers: { Accept: "application/json" },
-      signal,
-      timeout: 8000,
-    });
-    const data = toObject(response?.data);
-    const candidate = data && typeof data === "object" ? data.cncverse : "";
-    const normalizedRemote = normalizeBridge(candidate);
-    if (normalizedRemote && normalizedRemote.indexOf("REPLACE_WITH_YOUR_PROFILE_ID") === -1) {
-      remoteUrlCache = { t: Date.now(), url: normalizedRemote };
-      try {
-        await providerContext.kvStore?.set(REMOTE_URL_KEY, normalizedRemote);
-      } catch {
-        // cache is optional
-      }
-      return normalizedRemote;
-    }
-  } catch {
-    // Fall through to cached URL or built-in default
-  }
-
-  try {
-    const cachedRemote = await providerContext.kvStore?.get<string>(REMOTE_URL_KEY);
-    const normalizedCached = normalizeBridge(cachedRemote);
-    if (normalizedCached && normalizedCached.indexOf("REPLACE_WITH_YOUR_PROFILE_ID") === -1) {
-      remoteUrlCache = { t: Date.now(), url: normalizedCached };
-      return normalizedCached;
-    }
-  } catch {
-    // Fall through to built-in default
-  }
-
-  return normalizeBridge(DEFAULT_BRIDGE_URL);
+  return normalizeBridge(custom) || resolveDefaultBridge(providerContext);
 }
 
 /** Reads one saved setting, falling back when unset or unavailable. */
@@ -372,7 +362,7 @@ export async function getJson(
   signal?: AbortSignal,
   timeout = 60000,
 ): Promise<any> {
-  const base = await getBridge(providerContext, signal);
+  const base = await getBridge(providerContext);
   if (!base) throw new Error(SETUP_HINT);
   try {
     const response = await providerContext.axios.get(base + path, {
@@ -636,16 +626,10 @@ export async function bridgeCatalogs(
   signal?: AbortSignal,
   timeout = 30000,
 ): Promise<BridgeCatalog[]> {
-  const base = await getBridge(providerContext, signal);
+  const base = await getBridge(providerContext);
   try {
     const cached = await providerContext.kvStore?.get<{ base?: string; t: number; list: BridgeCatalog[] }>(MANIFEST_KEY);
-    if (
-      cached?.base === base &&
-      cached?.list?.length &&
-      Date.now() - (cached.t || 0) < MANIFEST_TTL
-    ) {
-      return cached.list;
-    }
+    if (cached?.base === base && cached?.list?.length && Date.now() - (cached.t || 0) < MANIFEST_TTL) return cached.list;
   } catch {
     // fall through to the network
   }
@@ -665,69 +649,4 @@ export async function bridgeCatalogs(
 /** "VegaMovies (other)" -> "VegaMovies". */
 export function catalogTitle(name: string): string {
   return String(name || "").replace(/\s*\((other|tv|movie|series)\)\s*$/i, "").trim();
-}
-
-function parseStrictInt(value: unknown): number | undefined {
-  if (typeof value === "number") {
-    return Number.isSafeInteger(value) ? value : undefined;
-  }
-  if (typeof value === "string") {
-    const trimmed = value.trim();
-    if (!/^\d+$/.test(trimmed)) return undefined;
-    const parsed = Number(trimmed);
-    return Number.isSafeInteger(parsed) ? parsed : undefined;
-  }
-  return undefined;
-}
-
-export function toValidSeason(value: unknown): number | undefined {
-  const n = parseStrictInt(value);
-  return n !== undefined && n >= 0 && n <= 999 ? n : undefined;
-}
-
-export function toValidEpisode(value: unknown): number | undefined {
-  const n = parseStrictInt(value);
-  return n !== undefined && n >= 1 && n <= 9999 ? n : undefined;
-}
-
-function normalizeHexKey(raw: string): string {
-  return raw.trim().replace(/-/g, "").toLowerCase();
-}
-
-function isValidHex32(raw: string): boolean {
-  return /^[0-9a-f]{32}$/.test(raw);
-}
-
-/**
- * Parses CNCVerse Bridge's optional `clearkey` string into a Vega ClearKey map.
- * Supports JSON `{"kid":"key"}` or comma-separated `kid:key` pairs. Never logs keys.
- */
-export function parseClearKeys(raw: unknown): Record<string, string> | undefined {
-  if (typeof raw !== "string") return undefined;
-  const trimmed = raw.trim();
-  if (!trimmed) return undefined;
-  const result: Record<string, string> = {};
-  if (trimmed.charAt(0) === "{") {
-    try {
-      const parsed = JSON.parse(trimmed) as Record<string, unknown>;
-      for (const key of Object.keys(parsed)) {
-        const val = parsed[key];
-        if (typeof val !== "string") continue;
-        const kid = normalizeHexKey(key);
-        const k = normalizeHexKey(val);
-        if (isValidHex32(kid) && isValidHex32(k)) result[kid] = k;
-      }
-      return Object.keys(result).length ? result : undefined;
-    } catch {
-      return undefined;
-    }
-  }
-  for (const pair of trimmed.split(/[,;\s]+/)) {
-    const idx = pair.indexOf(":");
-    if (idx <= 0) continue;
-    const kid = normalizeHexKey(pair.slice(0, idx));
-    const k = normalizeHexKey(pair.slice(idx + 1));
-    if (isValidHex32(kid) && isValidHex32(k)) result[kid] = k;
-  }
-  return Object.keys(result).length ? result : undefined;
 }

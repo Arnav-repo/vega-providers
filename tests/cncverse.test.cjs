@@ -271,10 +271,7 @@ test("getMeta & getEpisodes handle series tracking, lazy >60 episodes, and imdbI
   assert.equal(season2[0].link, "other|ep:41");
 });
 
-test("getStream handles Kotlin behaviorHints, resolution filter, ClearKey DRM, and download ranking", async () => {
-  const kid = "00112233445566778899aabbccddeeff";
-  const key = "ffeeddccbbaa99887766554433221100";
-
+test("getStream matches exact upstream behavior (Kotlin behaviorHints, resolution filter, download ranking)", async () => {
   const { providerContext } = createMockContext(async (url) => {
     if (url === DOMAINS_URL) return { data: { cncverse: `${DEFAULT_BASE}/manifest.json` } };
     if (url === `${DEFAULT_BASE}/stream/other/cnc%3Amovie.json`) {
@@ -296,11 +293,6 @@ test("getStream handles Kotlin behaviorHints, resolution filter, ClearKey DRM, a
               name: "Low 480p",
               url: "https://cdn.example.com/low.mp4",
             },
-            {
-              name: "DRM Live 1080p",
-              url: "https://cdn.example.com/live.mpd",
-              clearkey: `${kid}:${key}`,
-            },
           ],
         },
       };
@@ -314,23 +306,20 @@ test("getStream handles Kotlin behaviorHints, resolution filter, ClearKey DRM, a
     providerContext,
     isDownload: false,
   });
-  // 480p filtered by default allowedResolutions [2160, 1080, 720]; Donate skipped
-  assert.equal(play.length, 3);
+  // 480p filtered by cncverse_resolutions [2160, 1080, 720]; Donate skipped
+  assert.equal(play.length, 2);
   assert.equal(play[0].type, "m3u8");
   const mp4 = play.find((s) => s.type === "mp4");
   assert.equal(mp4.server, "FourKHDHub");
   assert.equal(mp4.headers.Referer, "https://origin.example/");
-  const drm = play.find((s) => s.drm);
-  assert.deepEqual(drm.drm, { type: "clearkey", clearKeys: { [kid]: key } });
 
   const dl = await streamMod.getStream({
     link: "other|cnc:movie",
     providerContext,
     isDownload: true,
   });
-  // DRM omitted on download; mp4 ranked ahead of m3u8
+  // mp4 ranked ahead of m3u8 for downloads
   assert.equal(dl.length, 2);
-  assert.ok(dl.every((s) => !s.drm));
   assert.equal(dl[0].type, "mp4");
 });
 

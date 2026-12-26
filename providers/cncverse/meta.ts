@@ -1,4 +1,5 @@
 import { Info, Link, ProviderContext } from "../types";
+import { toValidEpisode, toValidSeason } from "../tracking";
 import {
   findImdbId,
   getBridge,
@@ -10,8 +11,6 @@ import {
   readList,
   SETUP_HINT,
   titleFor,
-  toValidEpisode,
-  toValidSeason,
 } from "./bridge";
 
 /** Above this many episodes the season is loaded on demand via episodes.ts. */
