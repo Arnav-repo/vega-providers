@@ -1,0 +1,45 @@
+name: Sync Upstream CNCVerse
+
+on:
+  schedule:
+    - cron: "30 2 * * *" # Daily at 08:00 IST
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync-cncverse:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci || npm install
+
+      - name: Sync CNCVerse from Zenda-Cross/vega-providers
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node .github/scripts/sync-cncverse.js
+
+      - name: Commit and push updates
+        run: |
+          if [[ -z "$(git status --porcelain)" ]]; then
+            echo "No CNCVerse upstream updates detected."
+            exit 0
+          fi
+
+          VERSION=$(node -e 'const m=require("./manifest.json"); console.log(m.find(e=>e.value==="cncverse")?.version || "updated");')
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add providers/cncverse providers/tracking.ts dist/cncverse manifest.json README.md .github/cncverse-upstream.json
+          git commit -m "chore(cncverse): sync upstream v${VERSION} [skip ci]"
+          git push
