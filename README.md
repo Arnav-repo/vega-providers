@@ -5,7 +5,7 @@
 Personal provider repository for the **Vega** app.
 
 [![Vega Source](https://img.shields.io/badge/Vega-Provider%20Source-6366F1?style=for-the-badge)](https://github.com/Arnav-repo/vega-providers)
-[![Active Providers](https://img.shields.io/badge/Active-10%20Providers-10B981?style=for-the-badge)](#-providers)
+[![Active Providers](https://img.shields.io/badge/Active-8%20Providers-10B981?style=for-the-badge)](#-providers)
 
 </div>
 
@@ -13,10 +13,10 @@ Personal provider repository for the **Vega** app.
 
 ## Quick Add
 
-Add this repository in **Vega App → Settings → Providers→ Add Source** using either:
+Add this repository in **Vega App → Settings → Providers → Add Source** using either:
 
 - **Short Name:** `Arnav-repo`
-- **Repository URL:** ```https://github.com/Arnav-repo/vega-providers```
+- **Repository URL:** `https://github.com/Arnav-repo/vega-providers`
 
 ---
 
@@ -24,19 +24,17 @@ Add this repository in **Vega App → Settings → Providers→ Add Source** usi
 
 | Provider | ID | Type | Version | Status |
 | --- | --- | --- | --- | --- |
-| **FilmyFly 2.0** | `filmyfly2` | Global | `1.1.3` | 🟢 Active |
+| **FilmyFly 2.0** | `filmyfly2` | Global | `1.1.4` | 🟢 Active |
+| **XPrimeHub** | `xprimehub` | Movie | `1.1.0` | 🟢 Active |
 | **Hicine** | `hicine` | Global | `1.0.1` | 🟢 Active |
-| **Nehflix** | `nehflix` | Global | `1.0.0` | 🟢 Active |
-| **Nehflix Prime** | `nehflixPrime` | Global | `1.0.0` | 🟢 Active |
-| **AniFam** | `anifam` | Anime | `1.0.0` | 🟢 Active |
-| **Castle** | `castle` | Global | `1.0.0` | 🟢 Active |
-| **MovieBox** | `moviebox` | Global | `1.0.0` | 🟢 Active |
-| **MX Player** | `mxplayer` | India | `1.0.0` | 🟢 Active |
-| **PikaShow** | `pikashow` | India | `1.0.0` | 🟢 Active |
+| **Nehflix** | `nehflix` | Global | `1.0.0` | 🟢 Active* |
+| **Nehflix Prime** | `nehflixPrime` | Global | `1.0.0` | 🟢 Active* |
+| **Castle** | `castle` | Global | `1.0.0` | 🟢 Active* |
 | **MovieArnav** | `moviearnav` | Global | `1.0.0` | 🟢 Active |
 | **CNCVerse** | `cncverse` | Global | `1.10.2` | 🟢 Active |
 | **FilmyFly** | `filmyfly` | Global | `1.25` | ⚪ Disabled |
-| **XPrimeHub** | `xprimehub` | Movie | `1.1.0` | 🟢 Active |
+
+<sub>*Listed as enabled in <code>manifest.json</code>, but no compiled bundle is currently in <code>dist/</code>.</sub>
 
 ---
 
