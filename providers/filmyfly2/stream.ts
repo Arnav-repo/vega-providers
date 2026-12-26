@@ -1,5 +1,5 @@
 import { ProviderContext, Stream } from "../types";
-import { BASE_URL, UA, fetchWithVddos, resolveUrl } from "./common";
+import { AxiosLike, BASE_URL, UA, fetchWithVddos, resolveUrl } from "./common";
 
 interface ResolvedMedia {
   url: string;
@@ -13,7 +13,22 @@ interface CandidateLink {
 }
 
 function isBlockedHost(url: string): boolean {
-  return /fffast\.filesdl\.in|zdownload\.php/i.test(String(url || ""));
+  const s = String(url || "");
+  if (
+    /fffast\.filesdl\.in|zdownload\.php|fast_auto_dl\.php|lh3\.googleusercontent\.com\/pw\/|#t=0,1/i.test(
+      s,
+    )
+  ) {
+    return true;
+  }
+  const hostMatch = s.match(/^https?:\/\/([^/:?#]+)/i);
+  if (hostMatch && hostMatch[1].includes("_")) {
+    return true;
+  }
+  if (/X-Amz-Algorithm=/i.test(s) && !/X-Amz-Signature=/i.test(s)) {
+    return true;
+  }
+  return false;
 }
 
 function getProviderTag(url: string): string {
@@ -40,7 +55,7 @@ function extractDirectLinks(html: string, baseUrl: string): string[] {
   };
 
   const patterns = [
-    /https?:\/\/[^"'\s<>]+\.(?:mp4|mkv|m3u8)(?:\?[^"'\s<>]*)?/gi,
+    /https?:\/\/[^"'\s<>?]+\.(?:mp4|mkv|m3u8)(?:\?[^"'\s<>]*)?/gi,
     /https?:\/\/[^"'\s<>]*(?:googleusercontent\.com|workers\.dev|r2\.dev|r2\.cloudflarestorage\.com|cloudflarestorage\.com|pixeldrain\.(?:com|dev)\/api\/file\/|fastdl|fsl\.)[^"'\s<>]*/gi,
   ];
 
@@ -63,10 +78,11 @@ async function resolveHubCloud(
   url: string,
   referer: string,
   signal?: AbortSignal,
+  axiosInstance?: AxiosLike,
 ): Promise<ResolvedMedia[]> {
   const results: ResolvedMedia[] = [];
   try {
-    const page1 = await fetchWithVddos(url, referer, signal);
+    const page1 = await fetchWithVddos(url, referer, signal, axiosInstance);
     const direct1 = extractDirectLinks(page1.html, page1.finalUrl);
     if (direct1.length > 0) {
       return direct1.map((u) => ({ url: u, referer: "", cookie: "" }));
@@ -83,7 +99,12 @@ async function resolveHubCloud(
       (nextMatch[1] || nextMatch[0]).replace(/&amp;/g, "&"),
       page1.finalUrl,
     );
-    const page2 = await fetchWithVddos(step2Url, page1.finalUrl, signal);
+    const page2 = await fetchWithVddos(
+      step2Url,
+      page1.finalUrl,
+      signal,
+      axiosInstance,
+    );
     const direct2 = extractDirectLinks(page2.html, page2.finalUrl);
 
     for (const u of direct2) {
@@ -97,6 +118,7 @@ async function resolveFilesDL(
   url: string,
   referer: string,
   signal?: AbortSignal,
+  axiosInstance?: AxiosLike,
 ): Promise<ResolvedMedia[]> {
   const results: ResolvedMedia[] = [];
   try {
@@ -105,7 +127,12 @@ async function resolveFilesDL(
       targetUrl += (targetUrl.includes("?") ? "&" : "?") + "d=1";
     }
 
-    const page = await fetchWithVddos(targetUrl, referer, signal);
+    const page = await fetchWithVddos(
+      targetUrl,
+      referer,
+      signal,
+      axiosInstance,
+    );
     if (page.isDirectMedia && !isBlockedHost(page.finalUrl)) {
       results.push({ url: page.finalUrl, referer, cookie: page.cookie });
       return results;
@@ -123,10 +150,11 @@ async function resolveGenericMirror(
   url: string,
   referer: string,
   signal?: AbortSignal,
+  axiosInstance?: AxiosLike,
 ): Promise<ResolvedMedia[]> {
   const results: ResolvedMedia[] = [];
   try {
-    const page = await fetchWithVddos(url, referer, signal);
+    const page = await fetchWithVddos(url, referer, signal, axiosInstance);
     if (page.isDirectMedia && !isBlockedHost(page.finalUrl)) {
       results.push({ url: page.finalUrl, referer, cookie: page.cookie });
       return results;
@@ -192,6 +220,7 @@ function extractCandidates(html: string, currentUrl: string): CandidateLink[] {
 async function measureSpeedMbps(
   streams: Stream[],
   parentSignal?: AbortSignal,
+  axiosInstance?: AxiosLike,
 ): Promise<number> {
   if (!streams || streams.length === 0) return 5;
   const probe = streams.find((s) => !/pixeldrain/i.test(s.link)) || streams[0];
@@ -214,8 +243,29 @@ async function measureSpeedMbps(
 
   const t0 = Date.now();
   try {
+    if (axiosInstance && typeof axiosInstance.get === "function") {
+      const res = await axiosInstance.get(probe.link, {
+        headers: { ...(probe.headers || {}), Range: "bytes=0-65535" },
+        signal: controller ? controller.signal : parentSignal,
+        timeout: 1500,
+        responseType: "text",
+        validateStatus: () => true,
+      });
+      if (res?.status === 206) {
+        const elapsedSec = Math.max(0.05, (Date.now() - t0) / 1000);
+        const len =
+          typeof res.data === "string" ? res.data.length : 32768;
+        const bytes = Math.max(len, 32768);
+        return (bytes * 8) / (elapsedSec * 1000000);
+      }
+      const ttfbMs = Date.now() - t0;
+      if (ttfbMs < 350) return 15;
+      if (ttfbMs < 850) return 6;
+      return 2;
+    }
+
     const res = await fetch(probe.link, {
-      headers: { ...(probe.headers || {}), Range: "bytes=0-262143" },
+      headers: { ...(probe.headers || {}), Range: "bytes=0-65535" },
       signal: controller ? controller.signal : parentSignal,
       credentials: "omit",
     });
@@ -276,6 +326,7 @@ function sortStreamsBySpeed(streams: Stream[], speedMbps: number): Stream[] {
 export const getStream = async function ({
   link,
   signal,
+  providerContext,
   isDownload,
 }: {
   link: string;
@@ -285,6 +336,7 @@ export const getStream = async function ({
   isDownload?: boolean;
 }): Promise<Stream[]> {
   try {
+    const axiosInstance = providerContext?.axios;
     const parts = String(link || "").split("|");
     const first = parts[0] || "";
     if (!first) return [];
@@ -341,11 +393,16 @@ export const getStream = async function ({
 
       let resolved: ResolvedMedia[] = [];
       if (/hubcloud/i.test(itemHref)) {
-        resolved = await resolveHubCloud(itemHref, ref, signal);
+        resolved = await resolveHubCloud(itemHref, ref, signal, axiosInstance);
       } else if (/filesdl/i.test(itemHref)) {
-        resolved = await resolveFilesDL(itemHref, ref, signal);
+        resolved = await resolveFilesDL(itemHref, ref, signal, axiosInstance);
       } else {
-        resolved = await resolveGenericMirror(itemHref, ref, signal);
+        resolved = await resolveGenericMirror(
+          itemHref,
+          ref,
+          signal,
+          axiosInstance,
+        );
       }
 
       for (const s of resolved) {
@@ -369,7 +426,7 @@ export const getStream = async function ({
           .filter((x): x is CandidateLink => Boolean(x));
       } else if (payload) {
         const { html: linkmakeHtml, finalUrl: lmFinalUrl } =
-          await fetchWithVddos(payload, refUrl, signal);
+          await fetchWithVddos(payload, refUrl, signal, axiosInstance);
         candidates = extractCandidates(linkmakeHtml, lmFinalUrl);
       }
 
@@ -382,7 +439,7 @@ export const getStream = async function ({
       );
 
       if (isDownload) return streams;
-      const speedMbps = await measureSpeedMbps(streams, signal);
+      const speedMbps = await measureSpeedMbps(streams, signal, axiosInstance);
       return sortStreamsBySpeed(streams, speedMbps);
     }
 
@@ -403,6 +460,7 @@ export const getStream = async function ({
       rawTarget,
       refererUrl || `${BASE_URL}/`,
       signal,
+      axiosInstance,
     );
 
     let candidateLinks = extractCandidates(linkmakeHtml, lmFinalUrl);
@@ -418,6 +476,7 @@ export const getStream = async function ({
           nestedLm.href,
           lmFinalUrl,
           signal,
+          axiosInstance,
         );
         candidateLinks = extractCandidates(nested.html, nested.finalUrl);
       }
@@ -432,7 +491,7 @@ export const getStream = async function ({
     );
 
     if (isDownload) return streams;
-    const speedMbps = await measureSpeedMbps(streams, signal);
+    const speedMbps = await measureSpeedMbps(streams, signal, axiosInstance);
     return sortStreamsBySpeed(streams, speedMbps);
   } catch {
     return [];

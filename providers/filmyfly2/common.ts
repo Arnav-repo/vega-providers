@@ -91,10 +91,21 @@ export function decryptAES128CBC(
 }
 
 export function resolveUrl(href: string, base: string = BASE_URL): string {
+  const raw = String(href || "").trim();
+  if (!raw) return "";
   try {
-    return new URL(href, base).toString().replace(/^http:\/\//i, "https://");
+    return new URL(raw, base).toString().replace(/^http:\/\//i, "https://");
   } catch {
-    return String(href || "").replace(/^http:\/\//i, "https://");
+    if (/^https?:\/\//i.test(raw)) {
+      return raw.replace(/^http:\/\//i, "https://");
+    }
+    const baseClean = String(base || BASE_URL).replace(/^http:\/\//i, "https://");
+    const originMatch = baseClean.match(/^(https:\/\/[^/]+)/i);
+    const origin = originMatch ? originMatch[1] : BASE_URL;
+    if (raw.startsWith("//")) return `https:${raw}`;
+    if (raw.startsWith("/")) return `${origin}${raw}`;
+    const dir = baseClean.replace(/[?#].*$/, "").replace(/\/[^/]*$/, "/");
+    return `${dir}${raw}`;
   }
 }
 
@@ -127,10 +138,30 @@ export function isMediaContentType(ct: string): boolean {
   );
 }
 
+export interface AxiosLike {
+  get: (url: string, config?: Record<string, any>) => Promise<any>;
+}
+
+function getHeaderValue(headers: any, name: string): string {
+  if (!headers) return "";
+  if (typeof headers.get === "function") {
+    return String(headers.get(name) || "");
+  }
+  const lower = name.toLowerCase();
+  for (const key of Object.keys(headers)) {
+    if (key.toLowerCase() === lower) {
+      const val = headers[key];
+      return Array.isArray(val) ? val.join("; ") : String(val || "");
+    }
+  }
+  return "";
+}
+
 export async function fetchWithVddos(
   url: string,
   referer?: string,
   signal?: AbortSignal,
+  axiosInstance?: AxiosLike,
 ): Promise<{
   html: string;
   finalUrl: string;
@@ -143,34 +174,82 @@ export async function fetchWithVddos(
   let currentUrl = resolveUrl(url, BASE_URL);
 
   for (let attempt = 0; attempt < 4; attempt++) {
-    const res = await fetch(currentUrl, {
-      headers,
-      signal,
-      credentials: "omit",
-      redirect: "follow",
-    });
-    const ct = res.headers.get("content-type") || "";
-    const finalUrl = (res.url || currentUrl).replace(/^http:\/\//i, "https://");
+    let status = 0;
+    let ct = "";
+    let finalUrl = currentUrl;
+    let html = "";
 
-    if (isMediaContentType(ct)) {
-      return {
-        html: "",
-        finalUrl,
-        isDirectMedia: true,
-        cookie: headers.Cookie || "",
-      };
+    if (axiosInstance && typeof axiosInstance.get === "function") {
+      const res = await axiosInstance.get(currentUrl, {
+        headers,
+        signal,
+        responseType: "text",
+        validateStatus: () => true,
+      });
+      status = Number(res?.status || 0);
+      ct = getHeaderValue(res?.headers, "content-type");
+      finalUrl = String(
+        res?.request?.res?.responseUrl ||
+          res?.request?.responseURL ||
+          res?.config?.url ||
+          currentUrl,
+      ).replace(/^http:\/\//i, "https://");
+
+      if (isMediaContentType(ct)) {
+        return {
+          html: "",
+          finalUrl,
+          isDirectMedia: true,
+          cookie: headers.Cookie || "",
+        };
+      }
+
+      if (status < 200 || status >= 300) {
+        return {
+          html: "",
+          finalUrl,
+          isDirectMedia: false,
+          cookie: headers.Cookie || "",
+        };
+      }
+
+      html =
+        typeof res?.data === "string"
+          ? res.data
+          : res?.data != null
+            ? String(res.data)
+            : "";
+    } else {
+      const res = await fetch(currentUrl, {
+        headers,
+        signal,
+        credentials: "omit",
+        redirect: "follow",
+      });
+      ct = res.headers.get("content-type") || "";
+      finalUrl = (res.url || currentUrl).replace(/^http:\/\//i, "https://");
+
+      if (isMediaContentType(ct)) {
+        return {
+          html: "",
+          finalUrl,
+          isDirectMedia: true,
+          cookie: headers.Cookie || "",
+        };
+      }
+
+      if (!res.ok) {
+        return {
+          html: "",
+          finalUrl,
+          isDirectMedia: false,
+          cookie: headers.Cookie || "",
+        };
+      }
+
+      html = await res.text();
     }
 
-    if (!res.ok) {
-      return {
-        html: "",
-        finalUrl,
-        isDirectMedia: false,
-        cookie: headers.Cookie || "",
-      };
-    }
-
-    const html = await res.text();
     const aMatch = html.match(/a=toNumbers\("([0-9a-f]+)"\)/i);
     const bMatch = html.match(/b=toNumbers\("([0-9a-f]+)"\)/i);
     const cMatch = html.match(/c=toNumbers\("([0-9a-f]+)"\)/i);

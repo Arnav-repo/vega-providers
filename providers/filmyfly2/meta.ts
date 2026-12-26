@@ -97,14 +97,21 @@ function extractQualityItems(html: string, currentUrl: string): QualityItem[] {
 export const getMeta = async function ({
   link,
   signal,
+  providerContext,
 }: {
   link: string;
   signal?: AbortSignal;
   providerContext?: ProviderContext;
 }): Promise<Info> {
   try {
+    const axiosInstance = providerContext?.axios;
     const movieUrl = resolveUrl(link, BASE_URL);
-    const { html } = await fetchWithVddos(movieUrl, `${BASE_URL}/`, signal);
+    const { html } = await fetchWithVddos(
+      movieUrl,
+      `${BASE_URL}/`,
+      signal,
+      axiosInstance,
+    );
 
     const nameMatch = html.match(
       /<strong>Name:<\/strong>\s*<span[^>]*>([\s\S]*?)<\/span>/i,
@@ -145,7 +152,12 @@ export const getMeta = async function ({
     const linkList: Link[] = [];
 
     if (dlLink) {
-      const lmPage = await fetchWithVddos(dlLink, movieUrl, signal);
+      const lmPage = await fetchWithVddos(
+        dlLink,
+        movieUrl,
+        signal,
+        axiosInstance,
+      );
       let items = extractQualityItems(lmPage.html, lmPage.finalUrl);
       let refererForItems = lmPage.finalUrl;
 
@@ -157,6 +169,7 @@ export const getMeta = async function ({
             nestedLm.href,
             lmPage.finalUrl,
             signal,
+            axiosInstance,
           );
           items = extractQualityItems(nested.html, nested.finalUrl);
           refererForItems = nested.finalUrl;

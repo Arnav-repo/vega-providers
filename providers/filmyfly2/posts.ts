@@ -116,12 +116,16 @@ function buildPageUrl(filter: string, page: number): string {
   return resolveUrl(`${path}${sep}page=${p}`, BASE_URL);
 }
 
-async function fetchSearchApiBase(signal?: AbortSignal): Promise<string> {
+async function fetchSearchApiBase(
+  signal?: AbortSignal,
+  axiosInstance?: ProviderContext["axios"],
+): Promise<string> {
   try {
     const { html } = await fetchWithVddos(
       `${BASE_URL}/search.html`,
       `${BASE_URL}/`,
       signal,
+      axiosInstance,
     );
     const apiMatch = html.match(/var\s+API\s*=\s*["']([^"']+)["']/i);
     if (apiMatch && apiMatch[1]) {
@@ -138,24 +142,40 @@ async function runSearch({
   query,
   page,
   signal,
+  providerContext,
 }: {
   searchQuery?: string;
   query?: string;
   page?: number;
   signal?: AbortSignal;
+  providerContext?: ProviderContext;
 }): Promise<Post[]> {
   const q = String(searchQuery || query || "").trim();
   if (!q) return [];
   const p = Math.max(1, Number(page) || 1);
+  const axiosInstance = providerContext?.axios;
 
   const queryApi = async (apiBase: string): Promise<SearchApiResponse | null> => {
     const url = `${apiBase}/search?q=${encodeURIComponent(q)}&page=${p}&per_page=50`;
+    const reqHeaders = {
+      Accept: "application/json",
+      "User-Agent": UA,
+      Referer: `${BASE_URL}/`,
+    };
+    if (axiosInstance && typeof axiosInstance.get === "function") {
+      const res = await axiosInstance.get(url, {
+        headers: reqHeaders,
+        signal,
+        validateStatus: () => true,
+      });
+      if (res.status === 404) return { results: [] };
+      if (res.status < 200 || res.status >= 300) return null;
+      return (typeof res.data === "string"
+        ? JSON.parse(res.data)
+        : res.data) as SearchApiResponse;
+    }
     const res = await fetch(url, {
-      headers: {
-        Accept: "application/json",
-        "User-Agent": UA,
-        Referer: `${BASE_URL}/`,
-      },
+      headers: reqHeaders,
       signal,
       credentials: "omit",
     });
@@ -167,7 +187,7 @@ async function runSearch({
   try {
     let data = await queryApi(SEARCH_API);
     if (!data) {
-      const dynamicApi = await fetchSearchApiBase(signal);
+      const dynamicApi = await fetchSearchApiBase(signal, axiosInstance);
       if (dynamicApi !== SEARCH_API) {
         data = await queryApi(dynamicApi);
       }
@@ -224,13 +244,22 @@ export const getPosts = async function (params: {
   searchQuery?: string;
   query?: string;
 }): Promise<Post[]> {
-  const { filter, page, signal, searchQuery, query } = params || {};
-  if (searchQuery || query) return runSearch({ searchQuery, query, page, signal });
+  const { filter, page, signal, providerContext, searchQuery, query } =
+    params || {};
+  if (searchQuery || query) {
+    return runSearch({ searchQuery, query, page, signal, providerContext });
+  }
 
   try {
+    const axiosInstance = providerContext?.axios;
     const p = Math.max(1, Number(page) || 1);
     const url = buildPageUrl(filter || "/", p);
-    const { html } = await fetchWithVddos(url, `${BASE_URL}/`, signal);
+    const { html } = await fetchWithVddos(
+      url,
+      `${BASE_URL}/`,
+      signal,
+      axiosInstance,
+    );
     let items = parsePostsFromHtml(html);
 
     if (p > 1 && items.length > 0) {
@@ -238,6 +267,7 @@ export const getPosts = async function (params: {
         buildPageUrl(filter || "/", 1),
         `${BASE_URL}/`,
         signal,
+        axiosInstance,
       );
       const p1Links = new Set(
         parsePostsFromHtml(p1Html).map((x) => x.link.toLowerCase()),
