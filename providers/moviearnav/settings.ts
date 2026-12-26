@@ -1,9 +1,18 @@
 import { ProviderContext, SettingsField } from "../types";
+import { API_HOST_OPTIONS } from "./api";
 
 export const getSettingsSchema = async function ({}: {
   providerContext: ProviderContext;
 }): Promise<SettingsField[]> {
   return [
+    {
+      key: "apiHost",
+      type: "select",
+      label: "Select API Host",
+      description: "Select the MovieBox API host — applies immediately.",
+      options: API_HOST_OPTIONS.map((host) => ({ label: host, value: host })),
+      defaultValue: API_HOST_OPTIONS[0],
+    },
     {
       key: "preferredQuality",
       type: "select",
@@ -24,12 +33,12 @@ export const getSettingsSchema = async function ({}: {
       label: "Region",
       description: "Content region sent to MovieBox API",
       options: [
-        { label: "United States (US)", value: "US" },
         { label: "India (IN)", value: "IN" },
+        { label: "United States (US)", value: "US" },
         { label: "Nigeria (NG)", value: "NG" },
         { label: "United Kingdom (GB)", value: "GB" },
       ],
-      defaultValue: "US",
+      defaultValue: "IN",
     },
   ];
 };
