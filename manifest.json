@@ -14,5 +14,13 @@
     "icon": "https://ei.phncdn.com/www-static/favicon.ico",
     "disabled": false,
     "type": "global"
+  },
+  {
+    "display_name": "UlluSeries",
+    "value": "ulluseries",
+    "version": "1.0.0",
+    "icon": "https://ulluseries.net/wp-content/uploads/2026/07/ULLUSeries-300x300.png",
+    "disabled": false,
+    "type": "global"
   }
 ]
