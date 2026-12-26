@@ -1,44 +1,108 @@
-import axios from "axios";
-import * as cheerio from "cheerio";
+import { Post, ProviderContext } from "../types";
+import {
+  cleanText,
+  cleanTitle,
+  extractQualityLabel,
+  getBaseUrl,
+  getHeaders,
+  resolveUrl,
+} from "./common";
 
-const BASE_URL = "https://xprimehub.pics";
+interface SearchHitDocument {
+  post_title?: string;
+  permalink?: string;
+  post_thumbnail?: string;
+}
 
-const headers = {
-  "User-Agent":
-    "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
-  Referer: BASE_URL + "/",
-};
+interface SearchApiResponse {
+  found?: number;
+  hits?: Array<{ document?: SearchHitDocument }>;
+}
 
-function parsePosts(html: string) {
+function pickImageUrl(
+  imgEl: any,
+  baseUrl: string,
+): string {
+  const candidates = [
+    imgEl.attr("data-src"),
+    imgEl.attr("data-lazy-src"),
+    imgEl.attr("data-original"),
+    imgEl.attr("src"),
+  ];
+  for (const raw of candidates) {
+    const resolved = resolveUrl(raw || "", baseUrl);
+    if (resolved) return resolved;
+  }
+  return "";
+}
+
+export function parsePosts(
+  html: string,
+  cheerio: ProviderContext["cheerio"],
+  baseUrl: string,
+): Post[] {
   const $ = cheerio.load(html);
-  const posts: { title: string; link: string; image: string }[] = [];
+  const posts: Post[] = [];
   const seen = new Set<string>();
 
-  $(".generate-columns-container article").each((_, el) => {
-    const titleEl = $(el).find("h2.entry-title a").first();
-    let link = titleEl.attr("href")?.trim() || "";
-    let title = titleEl.text().trim();
+  const articles =
+    $(".generate-columns-container article").length > 0
+      ? $(".generate-columns-container article")
+      : $("article");
+
+  articles.each((_, el) => {
+    const $el = $(el);
+    const titleEl = $el.find("h2.entry-title a, h3.entry-title a").first();
+    const rawLink = titleEl.attr("href")?.trim() || "";
+    const link = resolveUrl(rawLink, baseUrl);
+    const title = cleanTitle(titleEl.text());
 
     if (!link || !title || seen.has(link)) return;
-    if (link.startsWith("/")) link = BASE_URL + link;
     seen.add(link);
 
-    title = title.replace(/\|\s*Free Download$/i, "").trim();
-
-    const imgEl = $(el).find(".post-image img").first();
-    let image =
-      imgEl.attr("data-src") ||
-      imgEl.attr("data-lazy-src") ||
-      imgEl.attr("src") ||
-      "";
-    if (image && image.startsWith("/")) image = BASE_URL + image;
+    const imgEl = $el.find(".post-image img, img").first();
+    const image = pickImageUrl(imgEl, baseUrl);
+    const rawTag = cleanText($el.find(".poster-quality").first().text());
+    const tag = rawTag || extractQualityLabel(title) || undefined;
 
     posts.push({
       title,
       link,
       image,
+      ...(tag ? { tag } : {}),
     });
   });
+
+  return posts;
+}
+
+export function parseSearchJson(
+  data: SearchApiResponse,
+  baseUrl: string,
+): Post[] {
+  const hits = Array.isArray(data?.hits) ? data.hits : [];
+  const posts: Post[] = [];
+  const seen = new Set<string>();
+
+  for (const hit of hits) {
+    const doc = hit?.document;
+    if (!doc?.permalink || !doc?.post_title) continue;
+
+    const link = resolveUrl(doc.permalink, baseUrl);
+    const title = cleanTitle(doc.post_title);
+    if (!link || !title || seen.has(link)) continue;
+    seen.add(link);
+
+    const image = resolveUrl(doc.post_thumbnail || "", baseUrl);
+    const tag = extractQualityLabel(doc.post_title) || undefined;
+
+    posts.push({
+      title,
+      link,
+      image,
+      ...(tag ? { tag } : {}),
+    });
+  }
 
   return posts;
 }
@@ -47,19 +111,38 @@ export const getPosts = async function ({
   filter = "/",
   page = 1,
   signal,
-}: any) {
+  providerContext,
+}: {
+  filter?: string;
+  page?: number;
+  providerValue?: string;
+  signal?: AbortSignal;
+  providerContext: ProviderContext;
+}): Promise<Post[]> {
   try {
-    let path = filter || "/";
-    if (!path.startsWith("/")) path = "/" + path;
+    const { axios, cheerio } = providerContext;
+    const baseUrl = await getBaseUrl(providerContext);
+    const safePage = Math.max(1, Number(page) || 1);
+
+    let path = String(filter || "/").trim();
+    if (!path.startsWith("/")) path = `/${path}`;
     if (!path.endsWith("/")) path += "/";
 
     const url =
-      page > 1 ? `${BASE_URL}${path}page/${page}/` : `${BASE_URL}${path}`;
+      safePage > 1
+        ? `${baseUrl}${path}page/${safePage}/`
+        : `${baseUrl}${path}`;
 
-    const res = await axios.get(url, { headers, signal });
-    return parsePosts(res.data);
+    const res = await axios.get(url, {
+      headers: getHeaders(providerContext, `${baseUrl}/`),
+      signal,
+      timeout: 15000,
+    });
+
+    const html = typeof res.data === "string" ? res.data : String(res.data || "");
+    return parsePosts(html, cheerio, baseUrl);
   } catch (err: any) {
-    console.error("XPrimeHub getPosts error:", err?.message);
+    console.error("XPrimeHub getPosts error:", err?.message || err);
     return [];
   }
 };
@@ -68,18 +151,60 @@ export const getSearchPosts = async function ({
   searchQuery,
   page = 1,
   signal,
-}: any) {
+  providerContext,
+}: {
+  searchQuery: string;
+  page?: number;
+  providerValue?: string;
+  signal?: AbortSignal;
+  providerContext: ProviderContext;
+}): Promise<Post[]> {
   try {
-    const query = encodeURIComponent(String(searchQuery || "").trim());
-    const url =
-      page > 1
-        ? `${BASE_URL}/page/${page}/?s=${query}`
-        : `${BASE_URL}/?s=${query}`;
+    const { axios, cheerio } = providerContext;
+    const trimmed = String(searchQuery || "").trim();
+    if (!trimmed) return [];
 
-    const res = await axios.get(url, { headers, signal });
-    return parsePosts(res.data);
+    const baseUrl = await getBaseUrl(providerContext);
+    const safePage = Math.max(1, Number(page) || 1);
+    const encoded = encodeURIComponent(trimmed);
+    const headers = getHeaders(providerContext, `${baseUrl}/`);
+
+    // XPrimeHub serves search via its Typesense JSON proxy at /search.php
+    try {
+      const apiUrl = `${baseUrl}/search.php?q=${encoded}&page=${safePage}`;
+      const apiRes = await axios.get(apiUrl, {
+        headers: {
+          ...headers,
+          Accept: "application/json, text/plain, */*",
+        },
+        signal,
+        timeout: 15000,
+      });
+
+      const payload =
+        typeof apiRes.data === "string"
+          ? JSON.parse(apiRes.data)
+          : apiRes.data;
+      if (payload && Array.isArray(payload.hits)) {
+        return parseSearchJson(payload, baseUrl);
+      }
+    } catch {
+      // Fall back to standard WordPress HTML search if search.php is unavailable
+    }
+
+    const htmlUrl =
+      safePage > 1
+        ? `${baseUrl}/page/${safePage}/?s=${encoded}`
+        : `${baseUrl}/?s=${encoded}`;
+    const res = await axios.get(htmlUrl, {
+      headers,
+      signal,
+      timeout: 15000,
+    });
+    const html = typeof res.data === "string" ? res.data : String(res.data || "");
+    return parsePosts(html, cheerio, baseUrl);
   } catch (err: any) {
-    console.error("XPrimeHub getSearchPosts error:", err?.message);
+    console.error("XPrimeHub getSearchPosts error:", err?.message || err);
     return [];
   }
 };

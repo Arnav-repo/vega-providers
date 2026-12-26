@@ -1,133 +1,240 @@
-import axios from "axios";
-import * as cheerio from "cheerio";
+import { ProviderContext, Stream } from "../types";
+import { gofileExtractor } from "../extractors/gofile";
+import { transferitExtractor } from "../extractors/transferit";
+import { buzzheavierExtractor } from "../extractors/buzzheavier";
+import { vegadriveExtractor } from "../extractors/vegadrive";
+import {
+  buildPixeldrainApiUrl,
+  detectStreamType,
+  extractNexdriveLinks,
+  fetchPage,
+  getBaseUrl,
+  getHeaders,
+  isDirectMediaUrl,
+  isNexdriveUrl,
+  resolveFastDl,
+  resolveHubCloudOrVCloud,
+  sortStreams,
+} from "./common";
 
-const headers = {
-  "User-Agent":
-    "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
-  Referer: "https://xprimehub.pics/",
-};
-
-function decodeBase64(str: string): string {
-  if (typeof Buffer !== "undefined") {
-    return Buffer.from(str, "base64").toString("utf-8");
-  }
-  return atob(str);
+function parseEpisodeAnchor(url: string): {
+  cleanUrl: string;
+  episodeNumber?: number;
+} {
+  const match = String(url || "").match(/#xp_ep=(\d+)/i);
+  const cleanUrl = String(url || "").split("#")[0].trim();
+  if (!match) return { cleanUrl };
+  const num = parseInt(match[1], 10);
+  return {
+    cleanUrl,
+    episodeNumber: Number.isFinite(num) && num > 0 ? num : undefined,
+  };
 }
 
-async function resolveVCloud(vcloudUrl: string, signal: any) {
-  const streams: { server: string; link: string; type: string }[] = [];
+async function resolveMirrorLink(
+  targetUrl: string,
+  referer: string,
+  signal: AbortSignal | undefined,
+  providerContext: ProviderContext,
+): Promise<Stream[]> {
+  const lower = targetUrl.toLowerCase();
 
-  const stage1Res = await axios.get(vcloudUrl, {
-    headers: { ...headers, Referer: "https://nexdrive.beer/" },
-    signal,
-  });
-  const stage1Html: string = stage1Res.data;
+  if (isDirectMediaUrl(targetUrl)) {
+    return [
+      {
+        server: "Direct",
+        link: targetUrl,
+        type: detectStreamType(targetUrl, "mp4"),
+      },
+    ];
+  }
 
-  const b64Match = stage1Html.match(
-    /atob\(\s*atob\(\s*['"]([^'"]+)['"]\s*\)\s*\)/i
-  );
-  let stage2Url = vcloudUrl;
+  if (lower.includes("hubcloud") || lower.includes("vcloud")) {
+    return resolveHubCloudOrVCloud(
+      targetUrl,
+      referer,
+      signal,
+      providerContext,
+    );
+  }
 
-  if (b64Match && b64Match[1]) {
+  if (lower.includes("fastdl")) {
+    return resolveFastDl(targetUrl, referer, signal, providerContext);
+  }
+
+  if (lower.includes("vegadrive")) {
     try {
-      stage2Url = decodeBase64(decodeBase64(b64Match[1])).trim();
-    } catch (e: any) {
-      console.error("VCloud base64 decode error:", e?.message);
+      return await vegadriveExtractor(
+        targetUrl,
+        providerContext.axios,
+        providerContext,
+      );
+    } catch {
+      return [];
     }
   }
 
-  const stage2Res =
-    stage2Url !== vcloudUrl
-      ? await axios.get(stage2Url, {
-          headers: { ...headers, Referer: vcloudUrl },
-          signal,
-        })
-      : stage1Res;
-
-  const stage2Html: string = stage2Res.data;
-  const $ = cheerio.load(stage2Html);
-
-  const r2Match = stage2Html.match(
-    /createIntentURL\(\{\s*host:\s*['"]([^'"]+)['"]/i
-  );
-  if (r2Match && r2Match[1]) {
-    streams.push({
-      server: "V-Cloud Direct (Fast)",
-      link: r2Match[1].trim(),
-      type: "mp4",
-    });
+  if (lower.includes("pixeld")) {
+    const apiUrl = buildPixeldrainApiUrl(targetUrl);
+    if (!apiUrl) return [];
+    return [{ server: "Pixeldrain", link: apiUrl, type: "mkv" }];
   }
 
-  const fslHref = $("#fsl").attr("href")?.trim();
-  if (fslHref) {
-    const fslFinal = `${fslHref}1${new Date().getMinutes()}`;
-    streams.push({
-      server: "V-Cloud FSL",
-      link: fslFinal,
-      type: "mp4",
-    });
+  if (lower.includes("gofile.io/d/")) {
+    const gfId = targetUrl.match(/\/d\/([a-zA-Z0-9_-]+)/)?.[1];
+    if (!gfId) return [];
+    try {
+      const res = await gofileExtractor(
+        gfId,
+        providerContext.axios,
+        providerContext,
+      );
+      if (!res?.link || !res?.token) return [];
+      return [
+        {
+          server: "Gofile",
+          link: res.link,
+          type: detectStreamType(res.link, "mkv"),
+          headers: {
+            "User-Agent":
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            Referer: "https://gofile.io/",
+            Cookie: `accountToken=${res.token}`,
+          },
+        },
+      ];
+    } catch {
+      return [];
+    }
   }
 
-  const pxlHref = $("#pxl-1").attr("href")?.trim();
-  if (pxlHref && pxlHref.includes("pixeldrain")) {
-    const pxlDirect = pxlHref.replace("/u/", "/api/file/");
-    streams.push({
-      server: "Pixeldrain",
-      link: pxlDirect,
-      type: "mp4",
-    });
+  if (lower.includes("transfer.it/t/")) {
+    const trId = targetUrl.match(/\/t\/([a-zA-Z0-9_-]+)/)?.[1];
+    if (!trId) return [];
+    try {
+      const ddl = await transferitExtractor(
+        trId,
+        providerContext.axios,
+        getHeaders(providerContext)["User-Agent"],
+      );
+      if (!ddl) return [];
+      return [
+        {
+          server: "Transfer.it",
+          link: ddl,
+          type: detectStreamType(ddl, "mp4"),
+        },
+      ];
+    } catch {
+      return [];
+    }
   }
 
-  return streams;
+  if (lower.includes("buzzheavier.com/")) {
+    try {
+      const stream = await buzzheavierExtractor(
+        targetUrl,
+        providerContext.axios,
+        providerContext,
+      );
+      return stream ? [stream] : [];
+    } catch {
+      return [];
+    }
+  }
+
+  return [];
 }
 
-export const getStream = async function ({ link, signal }: any) {
+export const getStream = async function ({
+  link,
+  signal,
+  providerContext,
+  isDownload,
+}: {
+  link: string;
+  type?: string;
+  signal?: AbortSignal;
+  providerContext: ProviderContext;
+  isDownload?: boolean;
+}): Promise<Stream[]> {
   try {
-    if (/\.(mp4|m3u8|mkv)(\?|$)/i.test(link)) {
+    const { cheerio, kvStore } = providerContext;
+    const baseUrl = await getBaseUrl(providerContext);
+    const { cleanUrl, episodeNumber } = parseEpisodeAnchor(link);
+    if (!cleanUrl) return [];
+
+    if (isDirectMediaUrl(cleanUrl)) {
       return [
         {
           server: "Direct",
-          link,
-          type: link.includes(".m3u8") ? "m3u8" : "mp4",
+          link: cleanUrl,
+          type: detectStreamType(cleanUrl, "mp4"),
         },
       ];
     }
 
-    let targetLinks = [link];
+    const [preferredQuality, preferredServer] = await Promise.all([
+      kvStore?.get<string>("preferredQuality").catch(() => undefined),
+      kvStore?.get<string>("preferredServer").catch(() => undefined),
+    ]);
 
-    if (link.includes("nexdrive")) {
-      const nexRes = await axios.get(link, { headers, signal });
-      const $ = cheerio.load(nexRes.data);
-      const found: string[] = [];
+    let targetLinks = [cleanUrl];
+    let mirrorReferer = `${baseUrl}/`;
 
-      $(".entry-inner a").each((_, el) => {
-        const href = $(el).attr("href")?.trim();
-        if (href && (href.includes("vcloud") || href.includes("fastdl"))) {
-          found.push(href);
-        }
-      });
+    if (isNexdriveUrl(cleanUrl)) {
+      const nexPage = await fetchPage(
+        cleanUrl,
+        {
+          headers: getHeaders(providerContext, `${baseUrl}/`),
+          signal,
+          timeout: 15000,
+        },
+        providerContext,
+      );
+      mirrorReferer = nexPage.finalUrl || cleanUrl;
+      const extracted = extractNexdriveLinks(
+        nexPage.html,
+        cheerio,
+        mirrorReferer,
+        episodeNumber,
+      );
+      if (extracted.length > 0) {
+        targetLinks = extracted;
+      }
+    }
 
-      if (found.length) {
-        found.sort(
-          (a, b) =>
-            (b.includes("vcloud") ? 1 : 0) - (a.includes("vcloud") ? 1 : 0)
+    const allStreams: Stream[] = [];
+    for (const target of targetLinks) {
+      if (signal?.aborted) break;
+      try {
+        const resolved = await resolveMirrorLink(
+          target,
+          mirrorReferer,
+          signal,
+          providerContext,
         );
-        targetLinks = found;
+        if (resolved.length > 0) {
+          allStreams.push(...resolved);
+          // HubCloud already yields multiple fast mirrors (R2, Pixeldrain, Gofile, Transfer.it),
+          // so stop once we have at least 2 streams (or after a primary hubcloud/vcloud hit).
+          const hasPrimary =
+            allStreams.some((s) => /r2|pixeldrain|gofile/i.test(s.server)) &&
+            allStreams.length >= 2;
+          if (hasPrimary) break;
+        }
+      } catch {
+        // Try next mirror link
       }
     }
 
-    const allStreams: { server: string; link: string; type: string }[] = [];
-    for (const tLink of targetLinks) {
-      if (tLink.includes("vcloud")) {
-        const vcStreams = await resolveVCloud(tLink, signal);
-        allStreams.push(...vcStreams);
-        if (allStreams.length) break;
-      }
-    }
-
-    return allStreams;
+    return sortStreams(allStreams, {
+      isDownload,
+      preferredQuality,
+      preferredServer,
+    });
   } catch (err: any) {
-    console.error("XPrimeHub getStream error:", err?.message);
+    console.error("XPrimeHub getStream error:", err?.message || err);
     return [];
   }
 };

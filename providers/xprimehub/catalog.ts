@@ -1,4 +1,6 @@
-export const catalog = [
+import { Catalog } from "../types";
+
+export const catalog: Catalog[] = [
   { title: "Latest", filter: "/" },
   { title: "Hindi Dubbed", filter: "/hindi-dubbed/" },
   { title: "Dual Audio", filter: "/dual-audio/" },
@@ -13,7 +15,7 @@ export const catalog = [
   { title: "XPrime", filter: "/xprime/" },
 ];
 
-export const genres = [
+export const genres: Catalog[] = [
   { title: "Korean", filter: "/korean/" },
   { title: "Japanese", filter: "/japanese/" },
   { title: "Russian", filter: "/russian/" },
