@@ -22,5 +22,14 @@
     "icon": "https://ulluseries.net/wp-content/uploads/2026/07/ULLUSeries-300x300.png",
     "disabled": false,
     "type": "global"
+  },
+  {
+    "display_name": "CNCVerse",
+    "value": "cncverse",
+    "version": "1.10",
+    "icon": "https://cdn.jsdelivr.net/gh/Zenda-Cross/vega-providers@main/assets/cncverse.png",
+    "type": "global",
+    "disabled": false,
+    "hasSettings": true
   }
 ]
