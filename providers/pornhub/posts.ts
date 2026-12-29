@@ -48,12 +48,15 @@ function parsePostsFromHtml(
 
     const imgEl = $el.find("img").first();
     const rawImage =
-      imgEl.attr("data-src") ||
-      imgEl.attr("data-thumb_url") ||
-      imgEl.attr("data-image") ||
-      imgEl.attr("src") ||
-      anchor.attr("data-poster") ||
-      "";
+      [
+        imgEl.attr("data-src"),
+        imgEl.attr("data-thumb_url"),
+        imgEl.attr("data-mediumthumb"),
+        imgEl.attr("data-path"),
+        imgEl.attr("data-image"),
+        imgEl.attr("src"),
+        anchor.attr("data-poster"),
+      ].find((val) => val && !val.startsWith("data:")) || "";
     const image = toAbsoluteUrl(rawImage);
     if (!image || image.startsWith("data:")) return;
 
@@ -76,6 +79,9 @@ function parsePostsFromHtml(
       post.preview = {
         url: toAbsoluteUrl(mediabook),
         type: "video",
+        headers: {
+          Referer: `${BASE_URL}/`,
+        },
       };
     }
 
@@ -83,6 +89,46 @@ function parsePostsFromHtml(
   });
 
   return posts;
+}
+
+function isHotlinkProtectedImage(url: string): boolean {
+  return /\/\/pix-(?:cdn77|cf)\.phncdn\.com\//i.test(url);
+}
+
+async function fetchPostsWithAccessibleImages(
+  url: string,
+  axios: ProviderContext["axios"],
+  cheerio: ProviderContext["cheerio"],
+  commonHeaders: ProviderContext["commonHeaders"],
+  signal?: AbortSignal,
+): Promise<Post[]> {
+  const maxAttempts = 5;
+  let lastPosts: Post[] = [];
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    if (signal?.aborted) break;
+
+    const res = await axios.get(url, {
+      headers: {
+        ...commonHeaders,
+        Referer: `${BASE_URL}/`,
+      },
+      signal,
+    });
+
+    const posts = parsePostsFromHtml(res.data, cheerio);
+    if (posts.length === 0) return posts;
+
+    lastPosts = posts;
+    const protectedCount = posts.filter((p) =>
+      isHotlinkProtectedImage(p.image),
+    ).length;
+    if (protectedCount === 0) {
+      return posts;
+    }
+  }
+
+  return lastPosts;
 }
 
 export const getPosts = async function ({
@@ -114,14 +160,13 @@ export const getPosts = async function ({
   const url = appendPageParam(baseTarget, pageNum);
 
   try {
-    const res = await axios.get(url, {
-      headers: {
-        ...commonHeaders,
-        Referer: `${BASE_URL}/`,
-      },
+    return await fetchPostsWithAccessibleImages(
+      url,
+      axios,
+      cheerio,
+      commonHeaders,
       signal,
-    });
-    return parsePostsFromHtml(res.data, cheerio);
+    );
   } catch (err) {
     console.error("pornhub getPosts error:", err);
     return [];
@@ -146,14 +191,13 @@ export const getSearchPosts = async function ({
   const url = appendPageParam(`${BASE_URL}/video/search?search=${query}`, pageNum);
 
   try {
-    const res = await axios.get(url, {
-      headers: {
-        ...commonHeaders,
-        Referer: `${BASE_URL}/`,
-      },
+    return await fetchPostsWithAccessibleImages(
+      url,
+      axios,
+      cheerio,
+      commonHeaders,
       signal,
-    });
-    return parsePostsFromHtml(res.data, cheerio);
+    );
   } catch (err) {
     console.error("pornhub getSearchPosts error:", err);
     return [];

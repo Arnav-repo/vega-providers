@@ -30,15 +30,31 @@ export const getMeta = async function ({
   const url = toAbsoluteUrl(link);
 
   try {
-    const res = await axios.get(url, {
-      headers: {
-        ...commonHeaders,
-        Referer: `${BASE_URL}/`,
-      },
-    });
-    const html: string = res.data;
-    const $ = cheerio.load(html);
-    const flashvars = extractFlashvars(html);
+    let html = "";
+    let $: ReturnType<ProviderContext["cheerio"]["load"]>;
+    let flashvars: any = null;
+    let image = "";
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const res = await axios.get(url, {
+        headers: {
+          ...commonHeaders,
+          Referer: `${BASE_URL}/`,
+        },
+      });
+      html = res.data;
+      $ = cheerio.load(html);
+      flashvars = extractFlashvars(html);
+      image = toAbsoluteUrl(
+        flashvars?.image_url ||
+          $('meta[property="og:image"]').attr("content") ||
+          $("#videoElementPoster").attr("src") ||
+          "",
+      );
+      if (!/\/\/pix-(?:cdn77|cf)\.phncdn\.com\//i.test(image)) {
+        break;
+      }
+    }
 
     const rawTitle =
       flashvars?.video_title ||
@@ -51,13 +67,6 @@ export const getMeta = async function ({
       .replace(/\u00a0/g, " ")
       .replace(/\s+/g, " ")
       .trim();
-
-    const image = toAbsoluteUrl(
-      flashvars?.image_url ||
-        $('meta[property="og:image"]').attr("content") ||
-        $("#videoElementPoster").attr("src") ||
-        "",
-    );
 
     const synopsis =
       $('meta[property="og:description"]').attr("content") ||
