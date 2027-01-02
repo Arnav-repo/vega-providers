@@ -22,10 +22,9 @@ export const getNetMirrorBaseUrl = async (
     }
   } catch {}
 
-  // The remote URL list currently points to net77.cc, which this provider
-  // rejects. Avoid a network lookup before every catalog request. The setting
-  // above remains available when the working mirror changes.
-  return "https://net52.cc";
+  // Default to the current active mirror directly to avoid a 301 redirect
+  // round-trip on every API request. Users can still override via settings.
+  return "https://net90.cc";
 };
 
 export const getNetMirrorMobileHeaders = (baseUrl: string, cookieStr?: string) => {
@@ -688,22 +687,21 @@ export const netMirrorGetPosts = async ({
     }
 
     if (matchedTray && matchedTray.items.length > 0) {
-      const cookies = await getNetMirrorCookie(providerContext, prefix);
-
       // Most trays include a usable image alt title. Avoid a request per card
       // on the catalog path; only fetch titles for cards without one.
-      const itemsToFetch = matchedTray.items.filter(
-        (it) => !titleCache.has(it.id) && !it.alt?.trim()
-      );
+      const itemsToFetch = matchedTray.items
+        .filter((it) => !titleCache.has(it.id) && !it.alt?.trim())
+        .slice(0, 12);
 
       if (itemsToFetch.length > 0) {
+        const cookies = await getNetMirrorCookie(providerContext, prefix, false);
         await Promise.all(
           itemsToFetch.map(async (it) => {
             try {
               const postUrl = `${baseUrl}/mobile/${prefixPath}post.php?id=${it.id}&t=${t}`;
               const postRes = await axios.get(postUrl, {
                 headers: getNetMirrorMobileHeaders(baseUrl, cookies),
-                timeout: 6000,
+                timeout: 3000,
               });
               const tData = postRes.data;
               if (tData && tData.title) {
