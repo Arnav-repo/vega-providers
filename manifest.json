@@ -31,5 +31,13 @@
     "type": "global",
     "disabled": false,
     "hasSettings": true
+  },
+  {
+    "display_name": "NetMirror",
+    "value": "netmirror",
+    "version": "1.0.0",
+    "icon": "https://net90.cc/favicon.ico",
+    "disabled": false,
+    "type": "global"
   }
 ]
