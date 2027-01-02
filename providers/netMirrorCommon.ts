@@ -290,7 +290,7 @@ export const resolveNewTvApiBase = async (
     "https://mobidetects.top",
   ];
 
-  for (const domain of domains) {
+  const probeDomain = async (domain: string): Promise<string | null> => {
     try {
       const res = await axios.get(`${domain}/checknewtv.php`, {
         headers: {
@@ -299,7 +299,7 @@ export const resolveNewTvApiBase = async (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:136.0) Gecko/20100101 Firefox/136.0 /OS.GatuNewTV v1.0",
           Accept: "application/json, text/plain, */*",
         },
-        timeout: 4000,
+        timeout: 3000,
       });
 
       const tokenHash = res.data?.token_hash;
@@ -310,14 +310,23 @@ export const resolveNewTvApiBase = async (
             : Buffer.from(tokenHash, "base64").toString("utf-8");
         const apiBase = decoded.trim().replace(/\/+$/, "");
         if (apiBase.startsWith("http")) {
-          if (kvStore) {
-            await kvStore.set("newtv_api_base", { apiBase, ts: Date.now() });
-          }
           return apiBase;
         }
       }
     } catch {}
-  }
+    return null;
+  };
+
+  try {
+    const results = await Promise.all(domains.map((d) => probeDomain(d)));
+    const found = results.find((r): r is string => Boolean(r));
+    if (found) {
+      if (kvStore) {
+        await kvStore.set("newtv_api_base", { apiBase: found, ts: Date.now() });
+      }
+      return found;
+    }
+  } catch {}
 
   return "https://tv.imgcdn.kim";
 };
@@ -1090,53 +1099,55 @@ export const netMirrorGetStream = async ({
 
     const prefixPath = prefix === "hs" ? "hs/" : prefix === "pv" ? "pv/" : "";
 
-    // 1. Primary Native Mobile App Playlist flow: try with prefixPath first, then generic fallback
+    // 1. Primary Native Mobile App Playlist flow: fetch candidate URLs concurrently
     let plData: any = null;
     const plUrlsToTry = [
       ...(prefixPath ? [`${baseUrl}/mobile/${prefixPath}playlist.php?id=${id}&t=${encodeURIComponent(title || "Title")}&tm=${tm}`] : []),
       `${baseUrl}/mobile/playlist.php?id=${id}&t=${encodeURIComponent(title || "Title")}&tm=${tm}`,
     ];
 
-    for (const plUrl of plUrlsToTry) {
-      try {
-        const mPlRes = await axios.get(plUrl, {
-          signal,
-          headers: getNetMirrorMobileHeaders(baseUrl, cookies),
-          timeout: 6000,
-        });
-        const resData = Array.isArray(mPlRes.data) ? mPlRes.data[0] : mPlRes.data;
-        if (resData && Array.isArray(resData.sources) && resData.sources.length > 0) {
-          plData = resData;
-          break;
-        }
-      } catch {}
-    }
+    const plResults = await Promise.all(
+      plUrlsToTry.map(async (plUrl) => {
+        try {
+          const mPlRes = await axios.get(plUrl, {
+            signal,
+            headers: getNetMirrorMobileHeaders(baseUrl, cookies),
+            timeout: 4500,
+          });
+          const resData = Array.isArray(mPlRes.data) ? mPlRes.data[0] : mPlRes.data;
+          if (resData && Array.isArray(resData.sources) && resData.sources.length > 0) {
+            return resData;
+          }
+        } catch {}
+        return null;
+      })
+    );
+    plData = plResults.find(Boolean) || null;
 
-    // 2. Secondary Native play.php -> playlist.php flow on net77.cc
+    // 2. Secondary play.php -> playlist.php flow using the active mirror baseUrl
     if (!plData || !Array.isArray(plData.sources)) {
       try {
-        const nativeHost = "https://net77.cc";
         const playRes = await axios.post(
-          `${nativeHost}/play.php`,
+          `${baseUrl}/play.php`,
           `id=${id}`,
           {
             signal,
             headers: {
               "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
-              Origin: nativeHost,
-              Referer: `${nativeHost}/home`,
+              Origin: baseUrl,
+              Referer: `${baseUrl}/home`,
               Cookie: cookies,
               "X-Requested-With": "XMLHttpRequest",
               "User-Agent":
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36",
             },
-            timeout: 5000,
+            timeout: 4000,
           }
         );
 
         const playData = playRes.data;
         if (playData && playData.h) {
-          const playlistUrl = `${nativeHost}/playlist.php?id=${id}&t=${encodeURIComponent(
+          const playlistUrl = `${baseUrl}/playlist.php?id=${id}&t=${encodeURIComponent(
             title || "Title"
           )}&tm=${tm}&h=${encodeURIComponent(playData.h)}`;
 
@@ -1144,8 +1155,8 @@ export const netMirrorGetStream = async ({
             signal,
             headers: {
               Accept: "application/json, text/javascript, */*; q=0.01",
-              Referer: `${nativeHost}/home`,
-              Origin: nativeHost,
+              Referer: `${baseUrl}/home`,
+              Origin: baseUrl,
               Cookie: cookies,
               "X-Requested-With": "XMLHttpRequest",
               "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
